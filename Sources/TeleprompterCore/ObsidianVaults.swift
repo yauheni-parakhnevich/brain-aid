@@ -12,18 +12,21 @@ public enum ObsidianVaults {
             .appendingPathComponent("Library/Application Support/obsidian/obsidian.json")
     }
 
-    /// Vaults known to Obsidian, most recently used first.
+    /// Vaults known to Obsidian: those open in Obsidian (`"open": true`)
+    /// first, then each group most recently used first. So `first` is the
+    /// vault the user is working in, falling back to the most recent one.
     public static func parse(_ data: Data) -> [ObsidianVault] {
         guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let vaults = obj["vaults"] as? [String: [String: Any]] else { return [] }
         return vaults.values
-            .compactMap { v -> (ObsidianVault, Double)? in
+            .compactMap { v -> (vault: ObsidianVault, open: Bool, ts: Double)? in
                 guard let path = v["path"] as? String else { return nil }
                 let ts = (v["ts"] as? NSNumber)?.doubleValue ?? 0
-                return (ObsidianVault(name: (path as NSString).lastPathComponent, path: path), ts)
+                let open = (v["open"] as? Bool) ?? false
+                return (ObsidianVault(name: (path as NSString).lastPathComponent, path: path), open, ts)
             }
-            .sorted { $0.1 > $1.1 }
-            .map(\.0)
+            .sorted { $0.open != $1.open ? $0.open : $0.ts > $1.ts }
+            .map(\.vault)
     }
 
     public static func load() -> [ObsidianVault] {

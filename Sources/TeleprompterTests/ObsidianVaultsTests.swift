@@ -10,8 +10,19 @@ func obsidianVaultsTests() {
          "cli":true}
         """#.utf8)
         let vaults = ObsidianVaults.parse(json)
-        expectEqual(vaults.map(\.name), ["agent-vault", "Eugene's vault"], "most recently used first")
-        expectEqual(vaults.last?.path, "/Users/me/OneDrive/Eugene's vault")
+        expectEqual(vaults.map(\.name), ["Eugene's vault", "agent-vault"], "the open vault first")
+        expectEqual(vaults.first?.path, "/Users/me/OneDrive/Eugene's vault")
+
+        let noOpen = ObsidianVaults.parse(Data(#"""
+        {"vaults":{"a":{"path":"/v/old","ts":1},"b":{"path":"/v/new","ts":3},"c":{"path":"/v/mid","ts":2}}}
+        """#.utf8))
+        expectEqual(noOpen.map(\.name), ["new", "mid", "old"], "no open vault: most recently used first")
+
+        let twoOpen = ObsidianVaults.parse(Data(#"""
+        {"vaults":{"a":{"path":"/v/old","ts":1,"open":true},"b":{"path":"/v/new","ts":3},
+                   "c":{"path":"/v/mid","ts":2,"open":true}}}
+        """#.utf8))
+        expectEqual(twoOpen.map(\.name), ["mid", "old", "new"], "open vaults first, each group by recency")
         expectEqual(ObsidianVaults.parse(Data("nope".utf8)), [])
 
         let url = ObsidianVaults.openURL(vaultPath: "/Users/me/OneDrive/Eugene's vault",
