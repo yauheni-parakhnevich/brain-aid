@@ -30,21 +30,23 @@ public enum ObsidianVaults {
         (try? Data(contentsOf: configURL)).map(parse) ?? []
     }
 
+    /// Query values keep only unreserved ASCII and "/"; everything else,
+    /// including "&", "+", "=", "'" and non-ASCII, is percent-encoded.
+    static let queryValueAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~/")
+
     /// `obsidian://open?vault=<name>&file=<path without .md>`. Obsidian
     /// identifies a vault by its folder name.
     public static func openURL(vaultPath: String, notePath: String) -> URL? {
         var file = notePath
         if file.hasSuffix(".md") { file.removeLast(3) }
+        func enc(_ s: String) -> String? { s.addingPercentEncoding(withAllowedCharacters: queryValueAllowed) }
+        guard let vault = enc((vaultPath as NSString).lastPathComponent), let file = enc(file) else { return nil }
         var c = URLComponents()
         c.scheme = "obsidian"
         c.host = "open"
-        c.queryItems = [URLQueryItem(name: "vault", value: (vaultPath as NSString).lastPathComponent),
-                        URLQueryItem(name: "file", value: file)]
-        // URLComponents leaves "&" unescaped inside values; escape it explicitly.
-        c.percentEncodedQuery = c.percentEncodedQuery?
-            .replacingOccurrences(of: "&file=", with: "\u{0}")
-            .replacingOccurrences(of: "&", with: "%26")
-            .replacingOccurrences(of: "\u{0}", with: "&file=")
+        c.percentEncodedQueryItems = [URLQueryItem(name: "vault", value: vault),
+                                      URLQueryItem(name: "file", value: file)]
         return c.url
     }
 }

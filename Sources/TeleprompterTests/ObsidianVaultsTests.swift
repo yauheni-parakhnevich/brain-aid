@@ -17,6 +17,11 @@ func obsidianVaultsTests() {
         let url = ObsidianVaults.openURL(vaultPath: "/Users/me/OneDrive/Eugene's vault",
                                          notePath: "Projects/Q4 plan & risks.md")
         expectEqual(url?.absoluteString,
-                    "obsidian://open?vault=Eugene's%20vault&file=Projects/Q4%20plan%20%26%20risks")
+                    "obsidian://open?vault=Eugene%27s%20vault&file=Projects/Q4%20plan%20%26%20risks")
+        // "+" would read as a space; "=", "#", "?" and non-ASCII are escaped too.
+        expectEqual(ObsidianVaults.openURL(vaultPath: "/v/My+Vault", notePath: "C++ notes.md")?.absoluteString,
+                    "obsidian://open?vault=My%2BVault&file=C%2B%2B%20notes")
+        expectEqual(ObsidianVaults.openURL(vaultPath: "/v/x", notePath: "a=b#c?d é.md")?.absoluteString,
+                    "obsidian://open?vault=x&file=a%3Db%23c%3Fd%20%C3%A9")
     }
 }
