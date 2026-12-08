@@ -43,17 +43,32 @@ public enum PromptBuilder {
     Ignore transcription noise and filler. Empty lists are fine.
     """
 
+    /// Most note paths listed for a context folder too large to send whole.
+    static let maxListedNotes = 300
+
+    /// `contextSnippets`: matches from a `searched` context folder.
     public static func build(trigger: SuggestionTrigger, contextPrompt: String, context: ContextBundle,
-                             snippets: [VaultSnippet], transcript: [Utterance],
-                             windowSeconds: Double) -> SuggestionRequest {
+                             contextSnippets: [VaultSnippet] = [], snippets: [VaultSnippet],
+                             transcript: [Utterance], windowSeconds: Double) -> SuggestionRequest {
         var parts: [String] = []
         let goal = contextPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         parts.append("# Conversation goal\n" + (goal.isEmpty ? "(none given)" : goal))
         if !context.notes.isEmpty {
             parts.append("# Context notes\n" + context.notes.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n"))
         }
-        // A context note that search also found is shown once, in full.
-        let contextPaths = Set(context.notes.map(\.path))
+        if context.searched {
+            let listed = context.files.prefix(maxListedNotes).map { "- \($0.path)" }
+            let more = context.files.count > maxListedNotes ? "\n- … and \(context.files.count - maxListedNotes) more" : ""
+            var section = "# Context notes\nThe user's context folder is too large to include whole. Its notes:\n"
+                + listed.joined(separator: "\n") + more
+            if !contextSnippets.isEmpty {
+                section += "\n\nExcerpts from them that match the conversation:\n\n"
+                    + contextSnippets.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n")
+            }
+            parts.append(section)
+        }
+        // A context note that search also found is shown once, as context.
+        let contextPaths = Set(context.files.map(\.path))
         let related = snippets.filter { !contextPaths.contains($0.path) }
         if !related.isEmpty {
             parts.append("# Related notes from the knowledge base\n"
@@ -65,7 +80,8 @@ public enum PromptBuilder {
         case .question(let q): parts.append("# Now\nThe other side just asked: \"\(q)\"")
         case .manual: parts.append("# Now\nNo question was detected; the user asked for help with what is most useful at this point.")
         }
-        let allowed = contextPaths.union(related.map(\.path))
+        // Only notes whose text the model saw can become links.
+        let allowed = Set(context.notes.map(\.path)).union(contextSnippets.map(\.path)).union(related.map(\.path))
         return SuggestionRequest(system: system, input: parts.joined(separator: "\n\n"), allowedNotes: allowed)
     }
 

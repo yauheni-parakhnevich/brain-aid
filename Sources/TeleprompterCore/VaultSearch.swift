@@ -50,10 +50,16 @@ public enum VaultSearch {
     /// smaller and cheaper to parse than `--json`, which repeats whole lines.
     /// `--max-count` is per file and counts lines, so it is generous: a rare
     /// term below many lines of a common one must still be seen.
-    public static func rgArguments(terms: [String], excludeFolder: String?) -> [String] {
+    /// What vault search looks at: Markdown, not Obsidian's own settings.
+    public static let vaultGlobs = ["*.md", "!.obsidian/**"]
+
+    /// `noIgnore`: also search files that .gitignore and friends exclude.
+    public static func rgArguments(terms: [String], excludeFolder: String?, globs: [String] = vaultGlobs,
+                                   noIgnore: Bool = false) -> [String] {
         var args = ["--only-matching", "--null", "--line-number", "--with-filename", "--no-heading",
-                    "--color", "never", "-i", "-F", "--max-count", "200", "--max-columns", "300",
-                    "--glob", "*.md", "--glob", "!.obsidian/**"]
+                    "--color", "never", "-i", "-F", "--max-count", "200", "--max-columns", "300"]
+        if noIgnore { args.append("--no-ignore") }
+        for g in globs { args += ["--glob", g] }
         if let ex = excludeFolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), !ex.isEmpty {
             args += ["--glob", "!\(escapeGlob(ex))/**"]
         }
@@ -62,7 +68,7 @@ public enum VaultSearch {
     }
 
     /// Folder names may contain glob metacharacters, e.g. "[Archive]".
-    static func escapeGlob(_ s: String) -> String {
+    public static func escapeGlob(_ s: String) -> String {
         var out = ""
         for ch in s {
             if "*?[]{}\\".contains(ch) { out.append("\\") }
@@ -141,7 +147,8 @@ public enum VaultSearch {
     /// its first match. rg is stopped after `timeout` (SIGTERM, then SIGKILL);
     /// whatever it printed by then is used. Never throws: no rg or no terms → [].
     public static func search(terms: [String], vault: String, excludeFolder: String?,
-                              rgBinary: String, timeout: TimeInterval = 1.5, limit: Int = 5) -> [VaultSnippet] {
+                              rgBinary: String, globs: [String] = vaultGlobs, noIgnore: Bool = false,
+                              timeout: TimeInterval = 1.5, limit: Int = 5) -> [VaultSnippet] {
         guard !terms.isEmpty, FileManager.default.isExecutableFile(atPath: rgBinary) else { return [] }
         let fm = FileManager.default
         let outURL = fm.temporaryDirectory.appendingPathComponent("tp-rg-\(UUID().uuidString).out")
@@ -150,7 +157,7 @@ public enum VaultSearch {
         guard let out = try? FileHandle(forWritingTo: outURL) else { return [] }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: rgBinary)
-        p.arguments = rgArguments(terms: terms, excludeFolder: excludeFolder)
+        p.arguments = rgArguments(terms: terms, excludeFolder: excludeFolder, globs: globs, noIgnore: noIgnore)
         p.currentDirectoryURL = URL(fileURLWithPath: vault)
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice

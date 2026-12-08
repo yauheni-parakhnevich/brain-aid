@@ -11,7 +11,7 @@ func suggestionIntegrationTests() async {
                         text: "Acme test engagement. In scope: payments API, mobile app login. Out of scope: legacy admin portal. Kickoff 12 Jan."),
             ContextNote(path: "Projects/Acme/team.md",
                         text: "Acme side: Dana (QA lead), Omar (platform). Our side: 2 test engineers from February. Environments: staging only, VPN required."),
-        ], truncated: false, promptFromFolder: nil)
+        ], promptFromFolder: nil)
         let snippets = [VaultSnippet(path: "Tech/perf-testing.md", score: 2,
                                      text: "Performance tests need a dedicated environment; staging is shared and gives noisy results.")]
         let lines: [(LiveTrack, String)] = [
