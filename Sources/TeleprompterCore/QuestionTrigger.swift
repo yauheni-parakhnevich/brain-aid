@@ -38,7 +38,7 @@ public struct QuestionTrigger: Sendable {
         let upTo = String(tail[...qEnd])
         guard let question = Timeline.sentences(upTo).last, question.hasSuffix("?") else { return }
         let start = upTo.count - question.count      // sentences are trimmed, so a suffix of upTo
-        if start >= firedEnd { pending = (question, start) }
+        if start >= firedEnd, Self.isSubstantive(question) { pending = (question, start) }
     }
 
     public mutating func tick(now: Date) -> String? {
@@ -46,6 +46,14 @@ public struct QuestionTrigger: Sendable {
         pending = nil
         firedEnd = q.start + q.text.count
         return q.text
+    }
+
+    /// ASR emits stray "?" and one-word tags ("Right?"); a question needs
+    /// at least two words that contain letters.
+    static func isSubstantive(_ question: String) -> Bool {
+        question.split(whereSeparator: \.isWhitespace)
+            .filter { $0.contains(where: \.isLetter) }
+            .count >= 2
     }
 
     public mutating func reset() {

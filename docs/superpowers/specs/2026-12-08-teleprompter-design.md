@@ -27,7 +27,7 @@ hearingaid batch transcript and summary keep working unchanged.
 | Live STT | WhisperLiveKit (`wlk`, v0.2.28+, Apache-2.0), `--pcm-input`, MLX backend, English only |
 | LLM | `claude -p` (same as hearingaid summaries), no tools |
 | Context | Context folder (in the vault or anywhere on disk) inlined whole (size-capped) + ripgrep keyword search over the vault |
-| Trigger | Auto on an other-side sentence ending in `?` after 2 s of quiet, plus hotkey/button |
+| Trigger | Auto on an other-side sentence of 2+ words ending in `?` after 2 s of quiet, plus hotkey/button |
 | UI | Native SwiftUI floating panel, SwiftPM + Command Line Tools, assembled into a signed `.app` |
 | Languages | English only |
 

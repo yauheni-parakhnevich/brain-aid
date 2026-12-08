@@ -59,7 +59,7 @@ Click **Context…**:
 
 ### When suggestions run
 
-- **Automatically**, when the other side finishes a sentence ending in `?` and then stays quiet for 2 s. A question fires once, even when the transcriber later revises it.
+- **Automatically**, when the other side finishes a sentence ending in `?` and then stays quiet for 2 s. A question needs at least two words, so a stray `?` or a lone "Right?" is ignored. A question fires once, even when the transcriber later revises it.
 - **On demand**, with the global hotkey ⌃⌥Space (no Accessibility permission needed; change it with `hotkey`) or the **Suggest** button. A manual request cancels a running one and runs at once.
 
 One call runs at a time. Questions asked meanwhile collapse into one follow-up call, built from the transcript as it is when that call starts. Each call takes the last `transcriptWindowSeconds` of the transcript, the context notes, and up to 5 snippets from the vault found by ripgrep with words from the last few lines (rarest first). A new recording or quitting the app cancels a running call.

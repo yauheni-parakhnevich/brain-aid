@@ -32,7 +32,15 @@ func questionTriggerTests() {
         q.observe(TextDelta(track: .room, text: "Any blockers?", at: 0), now: at(60))
         expectEqual(q.tick(now: at(62)), "Any blockers?")
 
-        q.observe(TextDelta(track: .others, text: "Ready?", at: 0), now: at(70))
+        // Stray "?" or one-word fragments from ASR are not questions.
+        q.observe(TextDelta(track: .others, text: " ?", at: 0), now: at(64))
+        expectEqual(q.tick(now: at(67)), nil, "bare ? ignored")
+        q.observe(TextDelta(track: .others, text: " So. -- ?", at: 0), now: at(68))
+        expectEqual(q.tick(now: at(71)), nil, "punctuation-only ? ignored")
+        q.observe(TextDelta(track: .others, text: " Right?", at: 0), now: at(72))
+        expectEqual(q.tick(now: at(75)), nil, "one-word ? ignored")
+
+        q.observe(TextDelta(track: .others, text: "Ready to go?", at: 0), now: at(76))
         q.reset()
         expectEqual(q.tick(now: at(80)), nil, "reset clears pending")
     }
@@ -48,8 +56,8 @@ func questionTriggerTests() {
 
         // replaced is bounded by the tail's length.
         var r = QuestionTrigger()
-        r.observe(TextDelta(track: .others, text: "Ok?", at: 0, replaced: 50), now: at(10))
-        expectEqual(r.tick(now: at(12)), "Ok?")
+        r.observe(TextDelta(track: .others, text: "Ok then?", at: 0, replaced: 50), now: at(10))
+        expectEqual(r.tick(now: at(12)), "Ok then?")
 
         // A pending "?" revised into "." no longer fires.
         var stale = QuestionTrigger()
@@ -112,19 +120,19 @@ func questionTriggerTests() {
         r.observe(TextDelta(track: .others, text: "Is it ready?", at: 0), now: at(30))
         expectEqual(r.tick(now: at(32)), "Is it ready?")
         r.observe(TextDelta(track: .others, text: ".", at: 0, replaced: 1), now: at(33))
-        r.observe(TextDelta(track: .others, text: "Why?", at: 0), now: at(33.5))
-        expectEqual(r.tick(now: at(36)), "Why?")
+        r.observe(TextDelta(track: .others, text: "Why not?", at: 0), now: at(33.5))
+        expectEqual(r.tick(now: at(36)), "Why not?")
 
         // Tail trimming shifts the fired position with the text: a question
         // fired near the end of a nearly full tail, then more speech that
         // pushes it out with a new question followed by a statement.
         var long = QuestionTrigger()
-        long.observe(TextDelta(track: .others, text: String(repeating: "Blah. ", count: 95) + "Ready?", at: 0),
+        long.observe(TextDelta(track: .others, text: String(repeating: "Blah. ", count: 95) + "All ready?", at: 0),
                      now: at(40))
-        expectEqual(long.tick(now: at(42)), "Ready?")
-        long.observe(TextDelta(track: .others, text: " Ok. Done? And then we keep talking about other things.",
+        expectEqual(long.tick(now: at(42)), "All ready?")
+        long.observe(TextDelta(track: .others, text: " Ok. All done? And then we keep talking about other things.",
                                at: 0), now: at(43))
-        expectEqual(long.tick(now: at(46)), "Done?", "new question after trimming still fires")
+        expectEqual(long.tick(now: at(46)), "All done?", "new question after trimming still fires")
         long.observe(TextDelta(track: .others, text: " More.", at: 0), now: at(47))
         expectEqual(long.tick(now: at(50)), nil, "and only once")
     }
