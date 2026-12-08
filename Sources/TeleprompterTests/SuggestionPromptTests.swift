@@ -89,6 +89,10 @@ func suggestionPromptTests() {
         expectEqual(prose.answers, ["A"])
         let unbalanced = SuggestionParser.parse("Note { unclosed\n{\"answers\":[\"B\"]}", allowedNotes: [])
         expectEqual(unbalanced.answers, ["B"], "an unbalanced { is skipped")
+        let truncated = #"{"answers":["A"],"facts":[{"text":"x","note":null}"#
+        let cut = SuggestionParser.parse(truncated, allowedNotes: [])
+        expectEqual(cut.raw, truncated, "truncated JSON: an inner object is not taken as the suggestion")
+        expectEqual(cut.answers, [truncated])
 
         // Items as objects under another key; empty items dropped everywhere.
         let shapes = SuggestionParser.parse(#"""

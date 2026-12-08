@@ -53,14 +53,19 @@ public enum SuggestionParser {
         return Suggestion(answers: items("answers"), questions: items("questions"), facts: Array(facts.prefix(3)))
     }
 
+    private static let keys: Set<String> = ["answers", "questions", "facts"]
+
     /// The first balanced `{…}` (ignoring braces inside JSON strings) that
-    /// parses as a JSON object; prose like "Sure {see below}:" is skipped.
+    /// parses as a JSON object with at least one suggestion key. Prose like
+    /// "Sure {see below}:" is skipped, and so is a nested object (e.g. one
+    /// fact) inside truncated output.
     static func firstJSONObject(_ s: String) -> [String: Any]? {
         let chars = Array(s)
         var from = 0
         while let start = chars[from...].firstIndex(of: "{") {
             if let end = balancedEnd(chars, from: start),
-               let obj = try? JSONSerialization.jsonObject(with: Data(String(chars[start...end]).utf8)) as? [String: Any] {
+               let obj = try? JSONSerialization.jsonObject(with: Data(String(chars[start...end]).utf8)) as? [String: Any],
+               !keys.isDisjoint(with: obj.keys) {
                 return obj
             }
             from = start + 1
