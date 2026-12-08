@@ -231,6 +231,7 @@ extension AppModel {
             context = .empty
             loadingContext = false
             settingsProblem = nil
+            if remember { self.remember(vault: vault, nil) }   // keep a vault picked on its own
             return
         }
         guard let url = ContextStore.folderURL(folder, vaultPath: vault) else {
@@ -262,14 +263,14 @@ extension AppModel {
 
     /// Re-reads config.json so edits made while the app runs are kept, then
     /// saves the vault and the recent context. An unusable file is not touched.
-    private func remember(vault: String?, _ ctx: RecentContext) {
+    private func remember(vault: String?, _ ctx: RecentContext?) {
         var (fresh, error) = TeleprompterConfig.loadReporting()
         if let error {
             settingsProblem = "config.json not saved: \(error.localizedDescription)"
             return
         }
         fresh.vaultPath = vault
-        fresh.remember(ctx)
+        if let ctx { fresh.remember(ctx) }
         if let error = fresh.save() {
             settingsProblem = "can't save config.json: \(error.localizedDescription)"
             return
