@@ -1,12 +1,14 @@
 import Foundation
 
 /// Decides when the other side has asked a question. Feed it every appended
-/// piece of text; call `tick` periodically. Returns the question once, after
-/// `quiet` seconds without further text from the other side.
+/// or revised piece of text; call `tick` periodically. Returns the question
+/// once, after `quiet` seconds without further text from the other side.
 public struct QuestionTrigger: Sendable {
     public static let quiet: TimeInterval = 2
-    private var tail = ""                  // recent other-side text
-    private var pending: String?
+    private static let maxTail = 600
+    private var tail = ""                       // recent other-side text
+    private var pending: (text: String, start: Int)?
+    private var firedEnd = 0                    // tail offset just past the last fired question
     private var lastOtherAt: Date?
 
     public init() {}
@@ -15,30 +17,40 @@ public struct QuestionTrigger: Sendable {
         guard d.track == .others || d.track == .room else { return }
         // A revised line replaces the tail's last `replaced` characters.
         tail = String(tail.dropLast(min(d.replaced, tail.count)))
+        // Text the revision removed can't have been fired; a new question there is new.
+        firedEnd = min(firedEnd, tail.count)
         // A new WLK line's delta is trimmed, so it can start right after the
         // previous sentence's "?" or "."; keep the sentence boundary visible.
-        if let last = tail.last, ".?!".contains(last), let first = d.text.first, !first.isWhitespace {
+        // A revision continues the same line, so it needs no space.
+        if d.replaced == 0, let last = tail.last, ".?!".contains(last), let first = d.text.first, !first.isWhitespace {
             tail += " "
         }
         tail += d.text
-        if tail.count > 600 { tail = String(tail.suffix(600)) }
+        if tail.count > Self.maxTail {
+            let cut = tail.count - Self.maxTail
+            tail = String(tail.suffix(Self.maxTail))
+            firedEnd = max(0, firedEnd - cut)
+        }
         lastOtherAt = now
-        guard d.text.contains("?") else { return }
-        // The latest completed sentence that ends with "?".
+        // Recompute from the tail every time: a revision can remove the "?".
+        pending = nil
+        // The latest completed sentence that ends with "?", unless it starts
+        // inside an already-fired question (a revision of it).
         guard let qEnd = tail.lastIndex(of: "?") else { return }
         let upTo = String(tail[...qEnd])
-        if let question = Timeline.sentences(upTo).last, question.hasSuffix("?") {
-            pending = question
-        }
+        guard let question = Timeline.sentences(upTo).last, question.hasSuffix("?") else { return }
+        let start = upTo.count - question.count      // sentences are trimmed, so a suffix of upTo
+        if start >= firedEnd { pending = (question, start) }
     }
 
     public mutating func tick(now: Date) -> String? {
         guard let q = pending, let last = lastOtherAt, now.timeIntervalSince(last) >= Self.quiet else { return nil }
         pending = nil
-        return q
+        firedEnd = q.start + q.text.count
+        return q.text
     }
 
     public mutating func reset() {
-        tail = ""; pending = nil; lastOtherAt = nil
+        tail = ""; pending = nil; firedEnd = 0; lastOtherAt = nil
     }
 }
