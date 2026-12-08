@@ -40,13 +40,16 @@ hearingaid handles one control command at a time, and `stop` only replies once i
 
 ## Suggestions
 
-The right side of the window holds three cards:
+The right side of the window is a feed of suggestions, newest on top. Earlier ones stay below it; a new recording clears the feed. Each card shows its time mark and what triggered it (`Q: <question>` or `manual`), then one of:
 
-- **Answers**: what you could say in reply to the question just asked.
-- **Ask**: follow-up questions that serve your goal.
-- **Facts**: short facts from your notes that matter right now.
+- **Answers**: what you could say in reply to the question just asked. A detected question always gets answers.
+- **Ask**: follow-up questions that serve your goal. A manual request (Suggest or the hotkey) gets answers if the other side's latest turn is waiting for a reply, and questions to ask otherwise. Never both.
 
-Click an answer, a question or a fact without a link to copy it. A fact with a link (underlined) opens its note: in Obsidian for a vault note, in the default app for a note from a context folder outside the vault. A fact only links to a note the model was actually shown. The last suggestion stays visible while the next one is being prepared ("Thinking…").
+Below that come up to three facts from your notes that matter right now, in grey.
+
+Time marks, in the feed and in the transcript, count from the start of the recording (`mm:ss`, or `h:mm:ss` after an hour). Before any recording, a suggestion shows the clock time instead. With **Follow** on, the feed scrolls to each new card.
+
+Click an answer, a question or a fact without a link to copy it. A fact with a link (underlined) opens its note: in Obsidian for a vault note, in the default app for a note from a context folder outside the vault. A fact only links to a note the model was actually shown. While the next suggestion is being prepared, the header says "Thinking…".
 
 ### Choosing a context
 

@@ -2,6 +2,14 @@ import Foundation
 import TeleprompterCore
 
 func timelineTests() {
+    suite("Timeline marks") {
+        expectEqual(Timeline.mark(0), "00:00")
+        expectEqual(Timeline.mark(65.9), "01:05")
+        expectEqual(Timeline.mark(3599), "59:59")
+        expectEqual(Timeline.mark(3600), "1:00:00")
+        expectEqual(Timeline.mark(3725), "1:02:05")
+        expectEqual(Timeline.mark(-3), "00:00")
+    }
     suite("Timeline") {
         expectEqual(Timeline.sentences("Hi there. How are you? Fine!  ok"),
                     ["Hi there.", "How are you?", "Fine!", "ok"])

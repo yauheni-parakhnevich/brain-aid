@@ -12,6 +12,13 @@ public struct TimelineEntry: Equatable, Sendable, Identifiable {
 }
 
 public enum Timeline {
+    /// Recording time as "mm:ss", or "h:mm:ss" from one hour on.
+    public static func mark(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds))
+        return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
+                         : String(format: "%02d:%02d", s / 60, s % 60)
+    }
+
     /// Splits after `.`, `?` or `!` when followed by whitespace or the end.
     public static func sentences(_ text: String) -> [String] {
         var out: [String] = []

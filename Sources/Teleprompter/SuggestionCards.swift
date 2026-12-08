@@ -1,6 +1,7 @@
 import SwiftUI
 import TeleprompterCore
 
+/// The suggestion feed: one card per suggestion, newest on top.
 struct SuggestionCards: View {
     @ObservedObject var model: AppModel
 
@@ -15,11 +16,20 @@ struct SuggestionCards: View {
             if let why = model.panel.failure {
                 Text(why).font(.caption).foregroundStyle(.red).lineLimit(3)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
-                    card("Answers", items: current?.answers ?? [])
-                    card("Ask", items: current?.questions ?? [])
-                    facts
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(model.panel.entries) { entry in
+                            card(entry).id(entry.id)
+                        }
+                        if model.panel.entries.isEmpty {
+                            Text("No suggestions yet").foregroundStyle(.tertiary)
+                        }
+                    }
+                }
+                .onChange(of: model.panel.shown?.id) {
+                    guard model.follow, let id = model.panel.shown?.id else { return }
+                    proxy.scrollTo(id, anchor: .top)
                 }
             }
         }
@@ -27,51 +37,54 @@ struct SuggestionCards: View {
         .frame(minWidth: 260)
     }
 
-    private var current: Suggestion? { model.panel.shown?.suggestion }
-
     private var header: String {
         if let t = model.panel.running { return "Thinking… (\(t.label))" }
         if model.panel.failure != nil { return "Suggestion failed" }
-        if let shown = model.panel.shown {
-            return "\(shown.at.formatted(date: .omitted, time: .standard)) · \(shown.trigger.label)"
-        }
         return model.contextFolder.isEmpty ? "No context — click Context…" : "Context: \(model.contextFolder)"
     }
 
-    private func card(_ title: String, items: [String]) -> some View {
-        GroupBox(title) {
+    private func card(_ entry: SuggestionPanel.Shown) -> some View {
+        let s = entry.suggestion
+        return GroupBox {
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(model.mark(entry.firedAt)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    Text(entry.trigger.label).font(.caption.bold()).textSelection(.enabled)
+                }
+                if !s.questions.isEmpty {
+                    Text("Ask").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(Array((s.answers + s.questions).enumerated()), id: \.offset) { _, item in
                     Text(item).frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { model.copy(item) }
                         .help("Click to copy")
                 }
-                if items.isEmpty { Text("—").foregroundStyle(.tertiary) }
+                if s.answers.isEmpty && s.questions.isEmpty {
+                    Text("—").foregroundStyle(.tertiary)
+                }
+                ForEach(Array(s.facts.enumerated()), id: \.offset) { _, item in
+                    factRow(item)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private var facts: some View {
-        GroupBox("Facts") {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array((current?.facts ?? []).enumerated()), id: \.offset) { _, fact in
-                    if let note = fact.note {
-                        Button { model.openNote(note) } label: {
-                            Text(fact.text).underline().frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .buttonStyle(.plain).help("Open \(note)")
-                    } else {
-                        Text(fact.text).frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.copy(fact.text) }
-                            .help("Click to copy")
-                    }
-                }
-                if (current?.facts ?? []).isEmpty { Text("—").foregroundStyle(.tertiary) }
+    @ViewBuilder
+    private func factRow(_ fact: Fact) -> some View {
+        if let note = fact.note {
+            Button { model.openNote(note) } label: {
+                Text(fact.text).underline().font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .buttonStyle(.plain).help("Open \(note)")
+        } else {
+            Text(fact.text).font(.callout).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { model.copy(fact.text) }
+                .help("Click to copy")
         }
     }
 }

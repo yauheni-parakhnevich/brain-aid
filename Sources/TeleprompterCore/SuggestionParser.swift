@@ -17,6 +17,19 @@ public struct Suggestion: Equatable, Sendable {
     }
 }
 
+extension Suggestion {
+    /// Answers or questions, never both: a detected question gets answers
+    /// only; a manual request keeps answers if there are any, else questions.
+    public func oneKind(for trigger: SuggestionTrigger) -> Suggestion {
+        var s = self
+        switch trigger {
+        case .question: s.questions = []
+        case .manual: if !s.answers.isEmpty { s.questions = [] }
+        }
+        return s
+    }
+}
+
 public enum SuggestionParser {
     public static func parse(_ output: String, allowedNotes: Set<String>) -> Suggestion {
         guard let obj = firstJSONObject(output) else {

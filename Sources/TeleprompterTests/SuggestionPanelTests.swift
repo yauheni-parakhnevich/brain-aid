@@ -30,10 +30,20 @@ func suggestionPanelTests() {
         p.apply(.running(.manual))
         expect(p.failure == nil, "failure cleared by a new call")
         p.apply(.ready(b, .manual, t1, firedAt: t0))
-        expectEqual(p.shown?.suggestion, b, "replaced by the newer one")
+        expectEqual(p.shown?.suggestion, b, "newer on top")
         expectEqual(p.shown?.at, t1)
+        expectEqual(p.shown?.firedAt, t0)
+        expectEqual(p.entries.map(\.suggestion), [b, a], "older kept below")
+        expect(p.entries[0].id != p.entries[1].id, "entries have distinct ids")
+        let topID = p.entries[0].id
+        p.apply(.ready(a, .manual, t1, firedAt: t1))
+        expectEqual(p.entries[1].id, topID, "an entry keeps its id when pushed down")
+
+        var capped = SuggestionPanel()
+        for _ in 0..<(SuggestionPanel.maxEntries + 5) { capped.apply(.ready(a, .manual, t0, firedAt: t0)) }
+        expectEqual(capped.entries.count, SuggestionPanel.maxEntries, "history is capped")
 
         p.apply(.idle)
-        expect(p.shown == nil && p.running == nil && p.failure == nil, "idle (reset) clears")
+        expect(p.shown == nil && p.entries.isEmpty && p.running == nil && p.failure == nil, "idle (reset) clears")
     }
 }

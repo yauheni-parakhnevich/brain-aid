@@ -57,6 +57,9 @@ struct ContentView: View {
                 LazyVStack(alignment: .leading, spacing: 6) {
                     ForEach(model.turns) { turn in
                         HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(Timeline.mark(turn.time))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
                             Text(turn.track.label)
                                 .font(.caption.bold())
                                 .foregroundStyle(turn.track == .you ? .blue : .green)
