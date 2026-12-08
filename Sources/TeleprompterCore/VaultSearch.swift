@@ -83,6 +83,7 @@ public enum VaultSearch {
             return []
         }
         var matches: [Match] = []
+        // Filenames containing newlines are not supported: they split the record.
         for line in bytes.split(separator: UInt8(ascii: "\n")) {
             guard let nul = line.firstIndex(of: 0),
                   let colon = line[nul...].firstIndex(of: UInt8(ascii: ":")),
@@ -160,7 +161,9 @@ public enum VaultSearch {
             p.terminate()
             if exited.wait(timeout: .now() + 0.2) == .timedOut {
                 kill(p.processIdentifier, SIGKILL)
-                exited.wait()
+                // Bounded: an unkillable rg (e.g. stuck in the kernel) must not
+                // hang the caller; use what it printed so far.
+                _ = exited.wait(timeout: .now() + 1)
             }
         }
         try? out.close()
