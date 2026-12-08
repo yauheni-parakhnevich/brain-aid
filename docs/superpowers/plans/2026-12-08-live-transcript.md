@@ -1,4 +1,4 @@
-# Teleprompter Stage 2 — Live Transcript App Implementation Plan
+# BrainAid Stage 2 — Live Transcript App Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -6,9 +6,9 @@
 
 **Architecture:** `AudioSubscriber` reads framed PCM and events from `audio.sock` into an `AsyncStream`. The `LiveTranscriber` actor opens one WhisperLiveKit `/asr` WebSocket per track, streams 0.5 s chunks, and turns WLK's grow-in-place `lines` into wall-clock-anchored `Utterance`s and appended-text `TextDelta`s, through `TrackTranscript`. Lines are archived per session, so reconnects never wipe text. `Timeline` interleaves tracks into turns for display. `WLKService` launches and supervises `wlk`. A `@MainActor` `AppModel` drives the SwiftUI view.
 
-**Tech Stack:** Swift 6, SwiftPM, SwiftUI/AppKit (macOS 14.4+), `URLSessionWebSocketTask`, POSIX Unix sockets, WhisperLiveKit 0.2.28 (`wlk --pcm-input`, mlx-whisper backend), dependency-free test runner `swift run TeleprompterTests`.
+**Tech Stack:** Swift 6, SwiftPM, SwiftUI/AppKit (macOS 14.4+), `URLSessionWebSocketTask`, POSIX Unix sockets, WhisperLiveKit 0.2.28 (`wlk --pcm-input`, mlx-whisper backend), dependency-free test runner `swift run BrainAidTests`.
 
-**Spec:** `docs/superpowers/specs/2026-12-08-teleprompter-design.md` (Part 2, components RecorderLink, WLKService, LiveTranscriber, transcript UI). Suggestions, vault, context and hotkey belong to the stage-3 plan.
+**Spec:** `docs/superpowers/specs/2026-12-08-brain-aid-design.md` (Part 2, components RecorderLink, WLKService, LiveTranscriber, transcript UI). Suggestions, vault, context and hotkey belong to the stage-3 plan.
 
 **Depends on:** the recorder plan `../recorder/docs/superpowers/plans/2026-12-08-live-audio-stream.md`. Tasks 1–11 here do not need it: they run against `scripts/fake-recorder.py`. Task 12 needs it.
 
@@ -27,24 +27,24 @@
 
 | File | Responsibility |
 | --- | --- |
-| `Package.swift` | Targets: `TeleprompterCore` (lib), `Teleprompter` (SwiftUI exe), `TeleprompterTests` (runner) |
-| `Sources/TeleprompterCore/Config.swift` | `TeleprompterConfig`, defaults for missing keys, path expansion |
-| `Sources/TeleprompterCore/LiveFrame.swift` | Decoder for hearingaid's `audio.sock` frames (mirror of recorder's `LiveFrame.swift`) |
-| `Sources/TeleprompterCore/UnixSocket.swift` | `connect(path:)`, `writeAll` |
-| `Sources/TeleprompterCore/AudioSubscriber.swift` | Reader thread → `AsyncStream<SubscriberEvent>`, reconnect every 2 s |
-| `Sources/TeleprompterCore/RecorderControl.swift` | `start`/`startMicOnly`/`stop` on hearingaid's control socket |
-| `Sources/TeleprompterCore/WLKMessage.swift` | Parse WLK JSON messages |
-| `Sources/TeleprompterCore/TrackTranscript.swift` | Per-track sessions, anchors, archive, deltas |
-| `Sources/TeleprompterCore/Timeline.swift` | Sentence split, interleave tracks into turns |
-| `Sources/TeleprompterCore/WLKSession.swift` | `TranscriptionSession` protocol + WebSocket implementation |
-| `Sources/TeleprompterCore/LiveTranscriber.swift` | Actor: events + audio → sessions → utterances/deltas |
-| `Sources/TeleprompterCore/WLKService.swift` | Launch/supervise `wlk`, readiness, restart with backoff |
-| `Sources/Teleprompter/TeleprompterApp.swift` | `@main` app, floating window |
-| `Sources/Teleprompter/AppModel.swift` | `@MainActor` state wiring |
-| `Sources/Teleprompter/ContentView.swift` | Header + transcript |
-| `Sources/Teleprompter/Info.plist` | Bundle plist |
-| `Sources/TeleprompterTests/*.swift` | Harness + suites |
-| `scripts/make-app.sh` | Build + ad hoc sign `dist/Teleprompter.app` |
+| `Package.swift` | Targets: `BrainAidCore` (lib), `BrainAid` (SwiftUI exe), `BrainAidTests` (runner) |
+| `Sources/BrainAidCore/Config.swift` | `BrainAidConfig`, defaults for missing keys, path expansion |
+| `Sources/BrainAidCore/LiveFrame.swift` | Decoder for hearingaid's `audio.sock` frames (mirror of recorder's `LiveFrame.swift`) |
+| `Sources/BrainAidCore/UnixSocket.swift` | `connect(path:)`, `writeAll` |
+| `Sources/BrainAidCore/AudioSubscriber.swift` | Reader thread → `AsyncStream<SubscriberEvent>`, reconnect every 2 s |
+| `Sources/BrainAidCore/RecorderControl.swift` | `start`/`startMicOnly`/`stop` on hearingaid's control socket |
+| `Sources/BrainAidCore/WLKMessage.swift` | Parse WLK JSON messages |
+| `Sources/BrainAidCore/TrackTranscript.swift` | Per-track sessions, anchors, archive, deltas |
+| `Sources/BrainAidCore/Timeline.swift` | Sentence split, interleave tracks into turns |
+| `Sources/BrainAidCore/WLKSession.swift` | `TranscriptionSession` protocol + WebSocket implementation |
+| `Sources/BrainAidCore/LiveTranscriber.swift` | Actor: events + audio → sessions → utterances/deltas |
+| `Sources/BrainAidCore/WLKService.swift` | Launch/supervise `wlk`, readiness, restart with backoff |
+| `Sources/BrainAid/BrainAidApp.swift` | `@main` app, floating window |
+| `Sources/BrainAid/AppModel.swift` | `@MainActor` state wiring |
+| `Sources/BrainAid/ContentView.swift` | Header + transcript |
+| `Sources/BrainAid/Info.plist` | Bundle plist |
+| `Sources/BrainAidTests/*.swift` | Harness + suites |
+| `scripts/make-app.sh` | Build + ad hoc sign `dist/BrainAid.app` |
 | `scripts/fake-recorder.py` | Serves a recording over an `audio.sock`-compatible socket for development |
 | `.gitignore`, `README.md` | |
 
@@ -53,7 +53,7 @@
 ### Task 1: Package scaffold and test harness
 
 **Files:**
-- Create: `Package.swift`, `.gitignore`, `Sources/TeleprompterCore/Config.swift`, `Sources/TeleprompterTests/Expect.swift`, `Sources/TeleprompterTests/main.swift`, `Sources/TeleprompterTests/ConfigTests.swift`, `Sources/Teleprompter/TeleprompterApp.swift` (placeholder window, replaced in Task 11)
+- Create: `Package.swift`, `.gitignore`, `Sources/BrainAidCore/Config.swift`, `Sources/BrainAidTests/Expect.swift`, `Sources/BrainAidTests/main.swift`, `Sources/BrainAidTests/ConfigTests.swift`, `Sources/BrainAid/BrainAidApp.swift` (placeholder window, replaced in Task 11)
 
 - [ ] **Step 1: Package and ignore files**
 
@@ -64,15 +64,15 @@
 import PackageDescription
 
 let package = Package(
-    name: "teleprompter",
+    name: "brain-aid",
     platforms: [.macOS("14.4")],
     targets: [
-        .target(name: "TeleprompterCore"),
-        .executableTarget(name: "Teleprompter", dependencies: ["TeleprompterCore"],
+        .target(name: "BrainAidCore"),
+        .executableTarget(name: "BrainAid", dependencies: ["BrainAidCore"],
                           exclude: ["Info.plist"]),
         // Dependency-free runner (Command Line Tools has no XCTest/swift-testing).
-        // Run with: swift run TeleprompterTests
-        .executableTarget(name: "TeleprompterTests", dependencies: ["TeleprompterCore"]),
+        // Run with: swift run BrainAidTests
+        .executableTarget(name: "BrainAidTests", dependencies: ["BrainAidCore"]),
     ]
 )
 ```
@@ -87,16 +87,16 @@ dist/
 .swiftpm/
 ```
 
-`Sources/Teleprompter/Info.plist`:
+`Sources/BrainAid/Info.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key><string>com.teleprompter.app</string>
-    <key>CFBundleName</key><string>Teleprompter</string>
-    <key>CFBundleExecutable</key><string>Teleprompter</string>
+    <key>CFBundleIdentifier</key><string>com.brain-aid.app</string>
+    <key>CFBundleName</key><string>BrainAid</string>
+    <key>CFBundleExecutable</key><string>BrainAid</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key><string>1</string>
@@ -107,18 +107,18 @@ dist/
 </plist>
 ```
 
-Placeholder `Sources/Teleprompter/TeleprompterApp.swift`:
+Placeholder `Sources/BrainAid/BrainAidApp.swift`:
 
 ```swift
 import SwiftUI
 
 @main
-struct TeleprompterApp: App {
-    var body: some Scene { WindowGroup { Text("Teleprompter") } }
+struct BrainAidApp: App {
+    var body: some Scene { WindowGroup { Text("BrainAid") } }
 }
 ```
 
-- [ ] **Step 2: Test harness** (same pattern as hearingaid). `Sources/TeleprompterTests/Expect.swift`:
+- [ ] **Step 2: Test harness** (same pattern as hearingaid). `Sources/BrainAidTests/Expect.swift`:
 
 ```swift
 import Foundation
@@ -185,54 +185,54 @@ func finishTests() -> Never {
 }
 ```
 
-- [ ] **Step 3: Write the failing config test.** `Sources/TeleprompterTests/ConfigTests.swift`:
+- [ ] **Step 3: Write the failing config test.** `Sources/BrainAidTests/ConfigTests.swift`:
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func configTests() {
     suite("Config") {
-        let d = TeleprompterConfig()
+        let d = BrainAidConfig()
         expectEqual(d.wlkModel, "small.en")
         expectEqual(d.wlkBackend, "mlx-whisper")
         expectEqual(d.wlkPort, 8765)
 
         // Missing keys fall back to defaults; present keys win.
         let partial = Data(#"{"wlkPort": 9000}"#.utf8)
-        let c = try JSONDecoder().decode(TeleprompterConfig.self, from: partial)
+        let c = try JSONDecoder().decode(BrainAidConfig.self, from: partial)
         expectEqual(c.wlkPort, 9000)
         expectEqual(c.wlkModel, "small.en")
 
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        expectEqual(TeleprompterConfig.expand("~/x"), home + "/x")
-        expectEqual(TeleprompterConfig.expand("/abs"), "/abs")
+        expectEqual(BrainAidConfig.expand("~/x"), home + "/x")
+        expectEqual(BrainAidConfig.expand("/abs"), "/abs")
         expect(d.audioSocketPath.hasSuffix("/Library/Application Support/hearingaid/audio.sock"))
         expect(d.controlSocketPath.hasSuffix("/hearingaid/hearingaidd.sock"))
     }
 }
 ```
 
-`Sources/TeleprompterTests/main.swift`:
+`Sources/BrainAidTests/main.swift`:
 
 ```swift
-import TeleprompterCore
+import BrainAidCore
 
 // Test registry. Each task adds its suite call before finishTests().
 configTests()
 finishTests()
 ```
 
-- [ ] **Step 4: Run** `swift run TeleprompterTests`. Expected: build error `cannot find 'TeleprompterConfig'`.
+- [ ] **Step 4: Run** `swift run BrainAidTests`. Expected: build error `cannot find 'BrainAidConfig'`.
 
-- [ ] **Step 5: Implement** `Sources/TeleprompterCore/Config.swift`:
+- [ ] **Step 5: Implement** `Sources/BrainAidCore/Config.swift`:
 
 ```swift
 import Foundation
 
-/// `~/Library/Application Support/teleprompter/config.json`. Every key is
+/// `~/Library/Application Support/brain-aid/config.json`. Every key is
 /// optional in the file; missing ones take the defaults below.
-public struct TeleprompterConfig: Codable, Equatable, Sendable {
+public struct BrainAidConfig: Codable, Equatable, Sendable {
     public var wlkBinary = "~/.local/bin/wlk"
     public var wlkModel = "small.en"
     public var wlkBackend = "mlx-whisper"
@@ -245,7 +245,7 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let d = TeleprompterConfig()
+        let d = BrainAidConfig()
         wlkBinary = try c.decodeIfPresent(String.self, forKey: .wlkBinary) ?? d.wlkBinary
         wlkModel = try c.decodeIfPresent(String.self, forKey: .wlkModel) ?? d.wlkModel
         wlkBackend = try c.decodeIfPresent(String.self, forKey: .wlkBackend) ?? d.wlkBackend
@@ -263,22 +263,22 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
 
     public static var supportDir: URL {
         let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/teleprompter", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/brain-aid", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }
 
     /// Loads the config file; a missing or unreadable file gives the defaults.
-    public static func load() -> TeleprompterConfig {
+    public static func load() -> BrainAidConfig {
         let url = supportDir.appendingPathComponent("config.json")
         guard let data = try? Data(contentsOf: url),
-              let c = try? JSONDecoder().decode(TeleprompterConfig.self, from: data) else { return .init() }
+              let c = try? JSONDecoder().decode(BrainAidConfig.self, from: data) else { return .init() }
         return c
     }
 }
 ```
 
-- [ ] **Step 6: Run** `swift run TeleprompterTests`. Expected: `N/N checks passed`. Also `swift build`: success.
+- [ ] **Step 6: Run** `swift run BrainAidTests`. Expected: `N/N checks passed`. Also `swift build`: success.
 
 - [ ] **Step 7: Commit**
 
@@ -292,8 +292,8 @@ git commit -m "feat: package scaffold, test harness and config"
 ### Task 2: audio.sock frame decoder
 
 **Files:**
-- Create: `Sources/TeleprompterCore/LiveFrame.swift`
-- Test: `Sources/TeleprompterTests/LiveFrameTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/LiveFrame.swift`
+- Test: `Sources/BrainAidTests/LiveFrameTests.swift`, `main.swift`
 
 The wire format is defined in `../recorder/docs/superpowers/specs/2026-12-08-live-audio-stream-design.md`. The decoder is a deliberate copy of the recorder's (~60 lines). Sharing a package across the two repos isn't worth the coupling.
 
@@ -301,7 +301,7 @@ The wire format is defined in `../recorder/docs/superpowers/specs/2026-12-08-liv
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 private func frame(_ track: UInt8, _ payload: Data) -> Data {
     let n = UInt32(payload.count)
@@ -336,9 +336,9 @@ func liveFrameTests() {
 
 (1_796_720_400 = 2026-12-08T09:00:00Z.) Register `liveFrameTests()` in `main.swift`.
 
-- [ ] **Step 2: Run** `swift run TeleprompterTests`. Expected: build error `cannot find 'LiveFrameDecoder'`.
+- [ ] **Step 2: Run** `swift run BrainAidTests`. Expected: build error `cannot find 'LiveFrameDecoder'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/LiveFrame.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/LiveFrame.swift`:
 
 ```swift
 import Foundation
@@ -407,7 +407,7 @@ public struct LiveFrameDecoder {
 }
 ```
 
-- [ ] **Step 4: Run** `swift run TeleprompterTests`. Expected: all pass.
+- [ ] **Step 4: Run** `swift run BrainAidTests`. Expected: all pass.
 
 - [ ] **Step 5: Commit**
 
@@ -421,14 +421,14 @@ git commit -m "feat: decode hearingaid audio.sock frames"
 ### Task 3: WLK message parser
 
 **Files:**
-- Create: `Sources/TeleprompterCore/WLKMessage.swift`
-- Test: `Sources/TeleprompterTests/WLKMessageTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/WLKMessage.swift`
+- Test: `Sources/BrainAidTests/WLKMessageTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test** (fixtures are real spike messages, trimmed):
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func wlkMessageTests() {
     suite("WLKMessage") {
@@ -465,7 +465,7 @@ Register `wlkMessageTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error `cannot find 'WLKMessage'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/WLKMessage.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/WLKMessage.swift`:
 
 ```swift
 import Foundation
@@ -528,14 +528,14 @@ public enum WLKMessage: Equatable, Sendable {
 ### Task 4: TrackTranscript (sessions, anchors, deltas)
 
 **Files:**
-- Create: `Sources/TeleprompterCore/TrackTranscript.swift`
-- Test: `Sources/TeleprompterTests/TrackTranscriptTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/TrackTranscript.swift`
+- Test: `Sources/BrainAidTests/TrackTranscriptTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test**
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func trackTranscriptTests() {
     suite("TrackTranscript") {
@@ -584,7 +584,7 @@ Register `trackTranscriptTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error `cannot find 'TrackTranscript'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/TrackTranscript.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/TrackTranscript.swift`:
 
 ```swift
 import Foundation
@@ -699,8 +699,8 @@ public struct TrackTranscript: Sendable {
 ### Task 5: Timeline (interleave into turns)
 
 **Files:**
-- Create: `Sources/TeleprompterCore/Timeline.swift`
-- Test: `Sources/TeleprompterTests/TimelineTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/Timeline.swift`
+- Test: `Sources/BrainAidTests/TimelineTests.swift`, `main.swift`
 
 WLK lines are paragraphs that can span 40 s, so sorting by line start would put a whole `Others` paragraph before `You` speech that happened inside it. The timeline splits paragraphs into sentences, takes each sentence's time from the utterance's `marks` (when that text arrived, recorded by `TrackTranscript`), sorts, then merges consecutive same-track sentences into turns. Times never move as a line grows, so turn order and ids stay stable.
 
@@ -708,7 +708,7 @@ WLK lines are paragraphs that can span 40 s, so sorting by line start would put 
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func timelineTests() {
     suite("Timeline") {
@@ -754,7 +754,7 @@ Register `timelineTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error `cannot find 'Timeline'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/Timeline.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/Timeline.swift`:
 
 ```swift
 import Foundation
@@ -830,10 +830,10 @@ public enum Timeline {
 ### Task 6: TranscriptionSession and LiveTranscriber
 
 **Files:**
-- Create: `Sources/TeleprompterCore/WLKSession.swift`, `Sources/TeleprompterCore/LiveTranscriber.swift`
-- Test: `Sources/TeleprompterTests/LiveTranscriberTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/WLKSession.swift`, `Sources/BrainAidCore/LiveTranscriber.swift`
+- Test: `Sources/BrainAidTests/LiveTranscriberTests.swift`, `main.swift`
 
-- [ ] **Step 1: Protocol + WebSocket session.** `Sources/TeleprompterCore/WLKSession.swift`:
+- [ ] **Step 1: Protocol + WebSocket session.** `Sources/BrainAidCore/WLKSession.swift`:
 
 ```swift
 import Foundation
@@ -882,11 +882,11 @@ public final class WLKSession: TranscriptionSession, @unchecked Sendable {
 }
 ```
 
-- [ ] **Step 2: Failing test.** `Sources/TeleprompterTests/LiveTranscriberTests.swift`:
+- [ ] **Step 2: Failing test.** `Sources/BrainAidTests/LiveTranscriberTests.swift`:
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 final class FakeSession: TranscriptionSession, @unchecked Sendable {
     let messages: AsyncStream<WLKMessage>
@@ -983,7 +983,7 @@ In `main.swift`, add `await liveTranscriberTests()` before `finishTests()`. Top-
 
 - [ ] **Step 3: Run.** Expected: build error `cannot find 'LiveTranscriber'`.
 
-- [ ] **Step 4: Implement** `Sources/TeleprompterCore/LiveTranscriber.swift`:
+- [ ] **Step 4: Implement** `Sources/BrainAidCore/LiveTranscriber.swift`:
 
 ```swift
 import Foundation
@@ -1084,7 +1084,7 @@ public actor LiveTranscriber {
         case .config(let pcmInput) where !pcmInput:
             // Something on the port that wasn't started with --pcm-input would
             // try to ffmpeg-decode raw PCM and produce nothing.
-            onProblem("WhisperLiveKit on this port was not started with --pcm-input — stop it and let Teleprompter launch its own")
+            onProblem("WhisperLiveKit on this port was not started with --pcm-input — stop it and let BrainAid launch its own")
             s.cancel()
         case .error(let why):
             onProblem("WhisperLiveKit: \(why)")
@@ -1124,7 +1124,7 @@ public actor LiveTranscriber {
 }
 ```
 
-- [ ] **Step 5: Run** `swift run TeleprompterTests`. Expected: all pass. If the "reconnected" check fails, the consumer task has not yet observed the stream end. Raise the sleep before `clock.set(t0 + 30)` to 300 ms rather than changing the logic.
+- [ ] **Step 5: Run** `swift run BrainAidTests`. Expected: all pass. If the "reconnected" check fails, the consumer task has not yet observed the stream end. Raise the sleep before `clock.set(t0 + 30)` to 300 ms rather than changing the logic.
 
 - [ ] **Step 6: Commit** `git add Sources && git commit -m "feat: LiveTranscriber streams tracks to WLK sessions"`
 
@@ -1133,18 +1133,18 @@ public actor LiveTranscriber {
 ### Task 7: WLKService (launch and supervise `wlk`)
 
 **Files:**
-- Create: `Sources/TeleprompterCore/WLKService.swift`
-- Test: `Sources/TeleprompterTests/WLKServiceTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/WLKService.swift`
+- Test: `Sources/BrainAidTests/WLKServiceTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test** (pure parts: arguments and backoff):
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func wlkServiceTests() {
     suite("WLKService") {
-        var c = TeleprompterConfig()
+        var c = BrainAidConfig()
         c.wlkModel = "base.en"; c.wlkPort = 9001
         expectEqual(WLKService.arguments(c),
                     ["--backend", "mlx-whisper", "--model", "base.en", "--language", "en",
@@ -1158,7 +1158,7 @@ Register `wlkServiceTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error `cannot find 'WLKService'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/WLKService.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/WLKService.swift`:
 
 ```swift
 import Foundation
@@ -1173,7 +1173,7 @@ public enum WLKState: Equatable, Sendable {
 /// backoff, stop on quit. If something already answers on the port (e.g. a
 /// `wlk` started by hand), it is used as-is and not supervised.
 public final class WLKService: @unchecked Sendable {
-    private let config: TeleprompterConfig
+    private let config: BrainAidConfig
     private let onState: @Sendable (WLKState) -> Void
     private let lock = NSLock()
     private var process: Process?
@@ -1181,15 +1181,15 @@ public final class WLKService: @unchecked Sendable {
     private var failures = 0
 
     public static var logURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/teleprompter-wlk.log")
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/brain-aid-wlk.log")
     }
 
-    public init(config: TeleprompterConfig, onState: @escaping @Sendable (WLKState) -> Void) {
+    public init(config: BrainAidConfig, onState: @escaping @Sendable (WLKState) -> Void) {
         self.config = config
         self.onState = onState
     }
 
-    public static func arguments(_ c: TeleprompterConfig) -> [String] {
+    public static func arguments(_ c: BrainAidConfig) -> [String] {
         ["--backend", c.wlkBackend, "--model", c.wlkModel, "--language", "en",
          "--pcm-input", "--host", "127.0.0.1", "--port", String(c.wlkPort)]
     }
@@ -1210,7 +1210,7 @@ public final class WLKService: @unchecked Sendable {
     }
 
     private func launch() {
-        let binary = TeleprompterConfig.expand(config.wlkBinary)
+        let binary = BrainAidConfig.expand(config.wlkBinary)
         guard FileManager.default.isExecutableFile(atPath: binary) else {
             onState(.failed("no wlk at \(binary) — uv tool install --python 3.12 \"whisperlivekit[mlx-whisper]\""))
             return
@@ -1285,10 +1285,10 @@ public final class WLKService: @unchecked Sendable {
 ### Task 8: AudioSubscriber and RecorderControl
 
 **Files:**
-- Create: `Sources/TeleprompterCore/UnixSocket.swift`, `Sources/TeleprompterCore/AudioSubscriber.swift`, `Sources/TeleprompterCore/RecorderControl.swift`
-- Test: `Sources/TeleprompterTests/AudioSubscriberTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/UnixSocket.swift`, `Sources/BrainAidCore/AudioSubscriber.swift`, `Sources/BrainAidCore/RecorderControl.swift`
+- Test: `Sources/BrainAidTests/AudioSubscriberTests.swift`, `main.swift`
 
-- [ ] **Step 1: Socket helpers.** `Sources/TeleprompterCore/UnixSocket.swift`:
+- [ ] **Step 1: Socket helpers.** `Sources/BrainAidCore/UnixSocket.swift`:
 
 ```swift
 import Foundation
@@ -1349,11 +1349,11 @@ public enum UnixSocket {
 }
 ```
 
-- [ ] **Step 2: Failing test.** `Sources/TeleprompterTests/AudioSubscriberTests.swift`:
+- [ ] **Step 2: Failing test.** `Sources/BrainAidTests/AudioSubscriberTests.swift`:
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 private func frame(_ track: UInt8, _ payload: Data) -> Data {
     let n = UInt32(payload.count)
@@ -1390,7 +1390,7 @@ In `main.swift` add `await audioSubscriberTests()`.
 
 - [ ] **Step 3: Run.** Expected: build error `cannot find 'AudioSubscriber'`.
 
-- [ ] **Step 4: Implement** `Sources/TeleprompterCore/AudioSubscriber.swift`:
+- [ ] **Step 4: Implement** `Sources/BrainAidCore/AudioSubscriber.swift`:
 
 ```swift
 import Foundation
@@ -1421,7 +1421,7 @@ public final class AudioSubscriber: @unchecked Sendable {
     public func start() {
         lock.lock(); running = true; lock.unlock()
         let t = Thread { [self] in loop() }
-        t.name = "teleprompter.audio.subscriber"
+        t.name = "brainaid.audio.subscriber"
         t.start()
     }
 
@@ -1458,7 +1458,7 @@ public final class AudioSubscriber: @unchecked Sendable {
 }
 ```
 
-- [ ] **Step 5: Implement** `Sources/TeleprompterCore/RecorderControl.swift` (blocking; call from a background task):
+- [ ] **Step 5: Implement** `Sources/BrainAidCore/RecorderControl.swift` (blocking; call from a background task):
 
 ```swift
 import Foundation
@@ -1479,7 +1479,7 @@ public enum RecorderControl {
     /// the main actor.
     public static func send(_ cmd: Command, socketPath: String) -> Result<RecorderReply, Error> {
         guard let fd = UnixSocket.connect(path: socketPath) else {
-            return .failure(NSError(domain: "teleprompter", code: 1,
+            return .failure(NSError(domain: "brain-aid", code: 1,
                                     userInfo: [NSLocalizedDescriptionKey: "hearingaid is not running"]))
         }
         defer { close(fd) }
@@ -1487,7 +1487,7 @@ public enum RecorderControl {
         var buf = [UInt8](repeating: 0, count: 4096)
         let n = read(fd, &buf, buf.count)
         guard n > 0 else {
-            return .failure(NSError(domain: "teleprompter", code: 2,
+            return .failure(NSError(domain: "brain-aid", code: 2,
                                     userInfo: [NSLocalizedDescriptionKey: "no reply from hearingaid"]))
         }
         var data = Data(buf[0..<n])
@@ -1497,7 +1497,7 @@ public enum RecorderControl {
 }
 ```
 
-- [ ] **Step 6: Run** `swift run TeleprompterTests`. Expected: all pass.
+- [ ] **Step 6: Run** `swift run BrainAidTests`. Expected: all pass.
 
 - [ ] **Step 7: Commit** `git add Sources && git commit -m "feat: audio.sock subscriber and recorder control client"`
 
@@ -1513,10 +1513,10 @@ public enum RecorderControl {
 ```python
 #!/usr/bin/env python3
 """Serve a finished hearingaid recording over an audio.sock-compatible socket,
-at real-time pace, so teleprompter can be developed without a live call.
+at real-time pace, so brain-aid can be developed without a live call.
 
 Usage: scripts/fake-recorder.py <recording-folder> [--dir DIR] [--seconds N]
-  DIR defaults to /tmp/fake-hearingaid; point teleprompter's
+  DIR defaults to /tmp/fake-hearingaid; point brain-aid's
   "recorderSupportDir" at it.
 """
 import argparse, datetime, json, os, socket, struct, subprocess, threading, time
@@ -1593,29 +1593,29 @@ Expected: `got 2xxxxx bytes; first track byte 255`.
 ### Task 10: Integration check against real WLK (no UI)
 
 **Files:**
-- Create: `Sources/TeleprompterTests/Integration.swift` (opt-in, guarded by env var)
+- Create: `Sources/BrainAidTests/Integration.swift` (opt-in, guarded by env var)
 - Modify: `main.swift`
 
 - [ ] **Step 1: Write the opt-in check**
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
-/// TELEPROMPTER_INTEGRATION=1 swift run TeleprompterTests
+/// BRAINAID_INTEGRATION=1 swift run BrainAidTests
 /// Needs `wlk` running on the config port and scripts/fake-recorder.py serving
 /// /tmp/fake-hearingaid/audio.sock.
 func integrationTests() async {
-    guard ProcessInfo.processInfo.environment["TELEPROMPTER_INTEGRATION"] == "1" else { return }
+    guard ProcessInfo.processInfo.environment["BRAINAID_INTEGRATION"] == "1" else { return }
     await asyncSuite("Integration") {
-        let port = TeleprompterConfig().wlkPort
+        let port = BrainAidConfig().wlkPort
         let updates = Collector<[Utterance]>()
         let lt = LiveTranscriber(makeSession: { _ in WLKSession(port: port) },
                                  onUtterances: { updates.add($0) }, onDelta: { _ in })
         let sub = AudioSubscriber(socketPath: "/tmp/fake-hearingaid/audio.sock")
         sub.start()
         defer { sub.stop() }
-        let seconds = Double(ProcessInfo.processInfo.environment["TELEPROMPTER_INTEGRATION_SECONDS"] ?? "25") ?? 25
+        let seconds = Double(ProcessInfo.processInfo.environment["BRAINAID_INTEGRATION_SECONDS"] ?? "25") ?? 25
         let t0 = Date()
         let deadline = t0.addingTimeInterval(seconds)
         for await e in sub.events {
@@ -1651,11 +1651,11 @@ Add `await integrationTests()` to `main.swift` before `finishTests()`.
 ```bash
 wlk --backend mlx-whisper --model small.en --language en --pcm-input --host 127.0.0.1 --port 8765 > /tmp/wlk.log 2>&1 &
 scripts/fake-recorder.py ~/Recordings/2026-12-04_13-31-30 --seconds 30 &
-TELEPROMPTER_INTEGRATION=1 swift run TeleprompterTests
+BRAINAID_INTEGRATION=1 swift run BrainAidTests
 kill %2
 # Long run: 10+ minutes on both tracks, checks text never vanishes and lag stays low.
 scripts/fake-recorder.py ~/Recordings/2026-12-04_13-31-30 --seconds 660 &
-TELEPROMPTER_INTEGRATION=1 TELEPROMPTER_INTEGRATION_SECONDS=630 swift run TeleprompterTests
+BRAINAID_INTEGRATION=1 BRAINAID_INTEGRATION_SECONDS=630 swift run BrainAidTests
 kill %1 %2
 ```
 
@@ -1670,16 +1670,16 @@ Expected: utterances printed for both `you` and `others`, with start times growi
 ### Task 11: SwiftUI app
 
 **Files:**
-- Create: `Sources/Teleprompter/AppModel.swift`, `Sources/Teleprompter/ContentView.swift`
-- Modify: `Sources/Teleprompter/TeleprompterApp.swift`
+- Create: `Sources/BrainAid/AppModel.swift`, `Sources/BrainAid/ContentView.swift`
+- Modify: `Sources/BrainAid/BrainAidApp.swift`
 - Create: `scripts/make-app.sh`
 
-- [ ] **Step 1: AppModel.** `Sources/Teleprompter/AppModel.swift`:
+- [ ] **Step 1: AppModel.** `Sources/BrainAid/AppModel.swift`:
 
 ```swift
 import Foundation
 import SwiftUI
-import TeleprompterCore
+import BrainAidCore
 
 enum RecorderState: Equatable {
     case unavailable
@@ -1696,7 +1696,7 @@ final class AppModel: ObservableObject {
     @Published var follow = true
     @Published var lastError: String?
 
-    let config = TeleprompterConfig.load()
+    let config = BrainAidConfig.load()
     private var service: WLKService?
     private var subscriber: AudioSubscriber?
     private var transcriber: LiveTranscriber?
@@ -1780,11 +1780,11 @@ final class AppModel: ObservableObject {
 }
 ```
 
-- [ ] **Step 2: ContentView.** `Sources/Teleprompter/ContentView.swift`:
+- [ ] **Step 2: ContentView.** `Sources/BrainAid/ContentView.swift`:
 
 ```swift
 import SwiftUI
-import TeleprompterCore
+import BrainAidCore
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
@@ -1866,7 +1866,7 @@ struct ContentView: View {
 
 Note: the spec says "auto-scrolls unless the user has scrolled up" and "NSPanel-backed". SwiftUI on macOS 14 has no reliable scroll-position read, so this uses an explicit **Follow** toggle. The window is a regular `NSWindow` made floating by `FloatingWindow` (Step 3). Update the spec's UI section to match in the same commit.
 
-- [ ] **Step 3: App entry.** Replace `Sources/Teleprompter/TeleprompterApp.swift`:
+- [ ] **Step 3: App entry.** Replace `Sources/BrainAid/BrainAidApp.swift`:
 
 ```swift
 import AppKit
@@ -1903,12 +1903,12 @@ struct FloatingWindow: NSViewRepresentable {
 }
 
 @main
-struct TeleprompterApp: App {
+struct BrainAidApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        WindowGroup("Teleprompter") {
+        WindowGroup("BrainAid") {
             ContentView(model: model)
                 .background(FloatingWindow())
                 .onAppear {
@@ -1924,16 +1924,16 @@ struct TeleprompterApp: App {
 
 ```bash
 #!/bin/bash
-# Build Teleprompter and assemble an ad hoc signed dist/Teleprompter.app.
+# Build BrainAid and assemble an ad hoc signed dist/BrainAid.app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c release --product Teleprompter
-APP=dist/Teleprompter.app
+swift build -c release --product BrainAid
+APP=dist/BrainAid.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"
-cp .build/release/Teleprompter "$APP/Contents/MacOS/Teleprompter"
-cp Sources/Teleprompter/Info.plist "$APP/Contents/Info.plist"
-codesign --force --deep --sign - --identifier com.teleprompter.app "$APP"
+cp .build/release/BrainAid "$APP/Contents/MacOS/BrainAid"
+cp Sources/BrainAid/Info.plist "$APP/Contents/Info.plist"
+codesign --force --deep --sign - --identifier com.brain-aid.app "$APP"
 echo "built $APP"
 ```
 
@@ -1942,10 +1942,10 @@ echo "built $APP"
 - [ ] **Step 5: Build and run against the fake recorder**
 
 ```bash
-mkdir -p ~/Library/Application\ Support/teleprompter
-echo '{"recorderSupportDir": "/tmp/fake-hearingaid"}' > ~/Library/Application\ Support/teleprompter/config.json
+mkdir -p ~/Library/Application\ Support/brain-aid
+echo '{"recorderSupportDir": "/tmp/fake-hearingaid"}' > ~/Library/Application\ Support/brain-aid/config.json
 scripts/fake-recorder.py ~/Recordings/2026-12-04_13-31-30 --seconds 120 &
-scripts/make-app.sh && open dist/Teleprompter.app
+scripts/make-app.sh && open dist/BrainAid.app
 ```
 
 Expected: the window floats above others, including over a full-screen app (put any app full screen and check that the window is still visible on that Space). The WLK dot goes yellow, then green (the app launches `wlk` itself if nothing is on port 8765). The status shows "recording". You/Others turns appear within ~1 s of the audio position and interleave. Kill the fake recorder → the status shows "hearingaid not running"; restart it → transcription resumes from a fresh start. Quit the app → `pgrep -f "wlk --backend"` returns nothing.
@@ -1964,15 +1964,15 @@ git commit -m "feat: floating SwiftUI live transcript window"
 Needs the recorder plan completed and the daemon reinstalled.
 
 - [ ] **Step 0:** Run `hearingaid status`. If it says `recording`, a real call may be in progress: stop here and ask the user when it is safe.
-- [ ] **Step 1:** Remove the `recorderSupportDir` override: `rm ~/Library/Application\ Support/teleprompter/config.json`.
-- [ ] **Step 2:** `open dist/Teleprompter.app`. Expected status: "idle".
+- [ ] **Step 1:** Remove the `recorderSupportDir` override: `rm ~/Library/Application\ Support/brain-aid/config.json`.
+- [ ] **Step 2:** `open dist/BrainAid.app`. Expected status: "idle".
 - [ ] **Step 3:** Press **Start**, play a video with speech, and speak into the mic for 60 s. Expected: You and Others turns appear live. Status "recording".
 - [ ] **Step 4:** Press **Stop**. Expected: status flips to "transcribing last call…" at once, the final words still appear, and Start is disabled until hearingaid's `transcript.md` is written. Then Start re-enables. Compare `transcript.md` with the live view for gross mismatches.
-- [ ] **Step 5:** Quit Teleprompter during a hearingaid recording. Expected: the recording continues (`hearingaid status` → recording). Reopen → it joins mid-call, and turns appear with times relative to the recording start.
+- [ ] **Step 5:** Quit BrainAid during a hearingaid recording. Expected: the recording continues (`hearingaid status` → recording). Reopen → it joins mid-call, and turns appear with times relative to the recording start.
 
 ---
 
 ### Task 13: README
 
-- [ ] **Step 1:** Write `README.md`: what it is, requirements (hearingaid with the live stream, `uv tool install --python 3.12 "whisperlivekit[mlx-whisper]"`), build (`scripts/make-app.sh`), config keys (table from `Config.swift`), development with `scripts/fake-recorder.py`, tests (`swift run TeleprompterTests`, integration env var), and the privacy note (stage 2 keeps everything local).
+- [ ] **Step 1:** Write `README.md`: what it is, requirements (hearingaid with the live stream, `uv tool install --python 3.12 "whisperlivekit[mlx-whisper]"`), build (`scripts/make-app.sh`), config keys (table from `Config.swift`), development with `scripts/fake-recorder.py`, tests (`swift run BrainAidTests`, integration env var), and the privacy note (stage 2 keeps everything local).
 - [ ] **Step 2:** `git add README.md && git commit -m "docs: README"` and `git push`.

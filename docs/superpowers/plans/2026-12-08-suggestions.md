@@ -1,10 +1,10 @@
-# Teleprompter Stage 3 — Vault-Grounded Suggestions Implementation Plan
+# BrainAid Stage 3 — Vault-Grounded Suggestions Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** During a call, propose **answers** to questions the other side asks, **questions** for the user to ask, and **facts** from the Obsidian vault. Grounding comes from a chosen context folder plus a prompt, and from keyword search over the vault. Suggestions fire automatically when the other side asks a question, or on a global hotkey.
 
-**Architecture:** Pure, testable pieces in `TeleprompterCore`:
+**Architecture:** Pure, testable pieces in `BrainAidCore`:
 - `ObsidianVaults`: vault list and `obsidian://` links.
 - `ContextStore`: the context folder's notes, size-capped.
 - `VaultSearch`: query terms, then `rg --json`, then ranked snippets.
@@ -18,11 +18,11 @@
 
 The app target adds a Carbon global hotkey, a context sheet, three suggestion cards, and the wiring in `AppModel`.
 
-**Tech Stack:** Swift 6, SwiftPM, SwiftUI/AppKit, Carbon `RegisterEventHotKey`, ripgrep (`/opt/homebrew/bin/rg`), `claude -p` (`~/.local/bin/claude`), dependency-free test runner `swift run TeleprompterTests`.
+**Tech Stack:** Swift 6, SwiftPM, SwiftUI/AppKit, Carbon `RegisterEventHotKey`, ripgrep (`/opt/homebrew/bin/rg`), `claude -p` (`~/.local/bin/claude`), dependency-free test runner `swift run BrainAidTests`.
 
-**Spec:** `docs/superpowers/specs/2026-12-08-teleprompter-design.md`. Part 2 covers ContextStore, VaultSearch, Trigger, Suggester and the UI cards; also see "Spike findings".
+**Spec:** `docs/superpowers/specs/2026-12-08-brain-aid-design.md`. Part 2 covers ContextStore, VaultSearch, Trigger, Suggester and the UI cards; also see "Spike findings".
 
-**Depends on:** stage 2 plan `docs/superpowers/plans/2026-12-08-live-transcript.md` being complete, especially Task 11: `AppModel`, `ContentView` and `TeleprompterApp`. Read those files before Task 10 here, because this plan extends them.
+**Depends on:** stage 2 plan `docs/superpowers/plans/2026-12-08-live-transcript.md` being complete, especially Task 11: `AppModel`, `ContentView` and `BrainAidApp`. Read those files before Task 10 here, because this plan extends them.
 
 **Execution notes:**
 - Plan code has not been compiled. Fix compile errors freely. When a *test* fails, check the expectation's arithmetic before changing the implementation.
@@ -41,30 +41,30 @@ The app target adds a Carbon global hotkey, a context sheet, three suggestion ca
 
 | File | Responsibility |
 | --- | --- |
-| Modify `Sources/TeleprompterCore/Config.swift` | Stage-3 keys, `RecentContext`, `save()` |
-| Create `Sources/TeleprompterCore/ObsidianVaults.swift` | Parse `obsidian.json`; build `obsidian://open` URLs |
-| Create `Sources/TeleprompterCore/ContextStore.swift` | Load the context folder's notes (recursive, capped), `_prompt.md` |
-| Create `Sources/TeleprompterCore/VaultSearch.swift` | Query terms, rg args, rg JSON parsing, ranking, snippets, timed search |
-| Create `Sources/TeleprompterCore/QuestionTrigger.swift` | Detect a question on `Others` deltas and fire after 2 s of quiet |
-| Create `Sources/TeleprompterCore/PromptBuilder.swift` | System prompt, input document, allowed note paths |
-| Create `Sources/TeleprompterCore/SuggestionParser.swift` | First JSON object, lenient items, validated note links |
-| Create `Sources/TeleprompterCore/ClaudeRunner.swift` | `SuggestionRunner` protocol; `claude -p` process, cancel and timeout |
-| Create `Sources/TeleprompterCore/Suggester.swift` | Actor: in-flight, pending and pre-emption policy; states |
-| Create `Sources/TeleprompterCore/SuggestionLog.swift` | Markdown entries appended to `<recording>/suggestions.md` |
-| Create `Sources/TeleprompterCore/Hotkey.swift` | Parse `"ctrl+opt+space"` into a Carbon key code and modifiers |
-| Create `Sources/Teleprompter/GlobalHotkey.swift` | Carbon registration |
-| Create `Sources/Teleprompter/ContextSheet.swift` | Vault, folder and prompt picker |
-| Create `Sources/Teleprompter/SuggestionCards.swift` | Answers / Ask / Facts cards |
-| Modify `Sources/Teleprompter/AppModel.swift`, `ContentView.swift` | Wiring and layout |
-| Tests `Sources/TeleprompterTests/*Tests.swift` | One file per core unit |
+| Modify `Sources/BrainAidCore/Config.swift` | Stage-3 keys, `RecentContext`, `save()` |
+| Create `Sources/BrainAidCore/ObsidianVaults.swift` | Parse `obsidian.json`; build `obsidian://open` URLs |
+| Create `Sources/BrainAidCore/ContextStore.swift` | Load the context folder's notes (recursive, capped), `_prompt.md` |
+| Create `Sources/BrainAidCore/VaultSearch.swift` | Query terms, rg args, rg JSON parsing, ranking, snippets, timed search |
+| Create `Sources/BrainAidCore/QuestionTrigger.swift` | Detect a question on `Others` deltas and fire after 2 s of quiet |
+| Create `Sources/BrainAidCore/PromptBuilder.swift` | System prompt, input document, allowed note paths |
+| Create `Sources/BrainAidCore/SuggestionParser.swift` | First JSON object, lenient items, validated note links |
+| Create `Sources/BrainAidCore/ClaudeRunner.swift` | `SuggestionRunner` protocol; `claude -p` process, cancel and timeout |
+| Create `Sources/BrainAidCore/Suggester.swift` | Actor: in-flight, pending and pre-emption policy; states |
+| Create `Sources/BrainAidCore/SuggestionLog.swift` | Markdown entries appended to `<recording>/suggestions.md` |
+| Create `Sources/BrainAidCore/Hotkey.swift` | Parse `"ctrl+opt+space"` into a Carbon key code and modifiers |
+| Create `Sources/BrainAid/GlobalHotkey.swift` | Carbon registration |
+| Create `Sources/BrainAid/ContextSheet.swift` | Vault, folder and prompt picker |
+| Create `Sources/BrainAid/SuggestionCards.swift` | Answers / Ask / Facts cards |
+| Modify `Sources/BrainAid/AppModel.swift`, `ContentView.swift` | Wiring and layout |
+| Tests `Sources/BrainAidTests/*Tests.swift` | One file per core unit |
 
 ---
 
 ### Task 1: Config keys
 
 **Files:**
-- Modify: `Sources/TeleprompterCore/Config.swift`
-- Test: `Sources/TeleprompterTests/ConfigTests.swift`
+- Modify: `Sources/BrainAidCore/Config.swift`
+- Test: `Sources/BrainAidTests/ConfigTests.swift`
 
 - [ ] **Step 1: Failing test.** Append inside `configTests()`'s suite:
 
@@ -79,7 +79,7 @@ The app target adds a Carbon global hotkey, a context sheet, three suggestion ca
         expectEqual(d.hotkey, "ctrl+opt+space")
         expectEqual(d.recentContexts, [])
 
-        var r = TeleprompterConfig()
+        var r = BrainAidConfig()
         r.vaultPath = "/v"
         r.remember(RecentContext(folder: "Projects/A", prompt: "p1"))
         r.remember(RecentContext(folder: "Projects/B", prompt: "p2"))
@@ -90,13 +90,13 @@ The app target adds a Carbon global hotkey, a context sheet, three suggestion ca
         expectEqual(r.recentContexts.count, 5, "keeps five")
 
         // Round trip through JSON keeps every key.
-        let rt = try JSONDecoder().decode(TeleprompterConfig.self, from: JSONEncoder().encode(r))
+        let rt = try JSONDecoder().decode(BrainAidConfig.self, from: JSONEncoder().encode(r))
         expectEqual(rt, r)
 ```
 
-- [ ] **Step 2: Run** `swift run TeleprompterTests`. Expected: build error, no member `vaultPath`.
+- [ ] **Step 2: Run** `swift run BrainAidTests`. Expected: build error, no member `vaultPath`.
 
-- [ ] **Step 3: Implement.** In `Config.swift` add the type above `TeleprompterConfig`:
+- [ ] **Step 3: Implement.** In `Config.swift` add the type above `BrainAidConfig`:
 
 ```swift
 /// A context the user picked before: a vault-relative folder and its prompt.
@@ -166,14 +166,14 @@ Add the methods:
 ### Task 2: Obsidian vaults and links
 
 **Files:**
-- Create: `Sources/TeleprompterCore/ObsidianVaults.swift`
-- Test: `Sources/TeleprompterTests/ObsidianVaultsTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/ObsidianVaults.swift`
+- Test: `Sources/BrainAidTests/ObsidianVaultsTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test**
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func obsidianVaultsTests() {
     suite("ObsidianVaults") {
@@ -200,7 +200,7 @@ Register `obsidianVaultsTests()` in `main.swift`, before the integration suite.
 
 - [ ] **Step 2: Run.** Expected: build error, `cannot find 'ObsidianVaults'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/ObsidianVaults.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/ObsidianVaults.swift`:
 
 ```swift
 import Foundation
@@ -263,14 +263,14 @@ public enum ObsidianVaults {
 ### Task 3: ContextStore
 
 **Files:**
-- Create: `Sources/TeleprompterCore/ContextStore.swift`
-- Test: `Sources/TeleprompterTests/ContextStoreTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/ContextStore.swift`
+- Test: `Sources/BrainAidTests/ContextStoreTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test**
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 /// A throwaway vault: [vault-relative path: contents].
 func makeVault(_ files: [String: String]) throws -> URL {
@@ -320,7 +320,7 @@ Register `contextStoreTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error, `cannot find 'ContextStore'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/ContextStore.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/ContextStore.swift`:
 
 ```swift
 import Foundation
@@ -402,14 +402,14 @@ public enum ContextStore {
 ### Task 4: VaultSearch
 
 **Files:**
-- Create: `Sources/TeleprompterCore/VaultSearch.swift`
-- Test: `Sources/TeleprompterTests/VaultSearchTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/VaultSearch.swift`
+- Test: `Sources/BrainAidTests/VaultSearchTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test**
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func vaultSearchTests() {
     suite("VaultSearch") {
@@ -453,7 +453,7 @@ Register `vaultSearchTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error, `cannot find 'VaultSearch'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/VaultSearch.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/VaultSearch.swift`:
 
 ```swift
 import Foundation
@@ -596,8 +596,8 @@ Expected: well under 1.5 s (about 370 notes, all local). Record the time in the 
 ### Task 5: QuestionTrigger
 
 **Files:**
-- Create: `Sources/TeleprompterCore/QuestionTrigger.swift`
-- Test: `Sources/TeleprompterTests/QuestionTriggerTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/QuestionTrigger.swift`
+- Test: `Sources/BrainAidTests/QuestionTriggerTests.swift`, `main.swift`
 
 The trigger works on `TextDelta`s (appended text), because WLK lines grow in place. A question is a completed sentence ending in `?` on `others` (or `room`). It fires once `others` has been quiet for 2 s, so a multi-sentence question fires once, after it ends. A question word alone does not count. The app calls `tick(now:)` every 0.5 s.
 
@@ -605,7 +605,7 @@ The trigger works on `TextDelta`s (appended text), because WLK lines grow in pla
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func questionTriggerTests() {
     suite("QuestionTrigger") {
@@ -649,7 +649,7 @@ Register `questionTriggerTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error, `cannot find 'QuestionTrigger'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/QuestionTrigger.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/QuestionTrigger.swift`:
 
 ```swift
 import Foundation
@@ -701,14 +701,14 @@ public struct QuestionTrigger: Sendable {
 ### Task 6: PromptBuilder and SuggestionParser
 
 **Files:**
-- Create: `Sources/TeleprompterCore/PromptBuilder.swift`, `Sources/TeleprompterCore/SuggestionParser.swift`
-- Test: `Sources/TeleprompterTests/SuggestionPromptTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/PromptBuilder.swift`, `Sources/BrainAidCore/SuggestionParser.swift`
+- Test: `Sources/BrainAidTests/SuggestionPromptTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test**
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 func suggestionPromptTests() {
     suite("PromptBuilder") {
@@ -771,7 +771,7 @@ Register `suggestionPromptTests()`.
 
 - [ ] **Step 2: Run.** Expected: build errors for `PromptBuilder` and `SuggestionParser`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/PromptBuilder.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/PromptBuilder.swift`:
 
 ```swift
 import Foundation
@@ -851,7 +851,7 @@ public enum PromptBuilder {
 }
 ```
 
-`Sources/TeleprompterCore/SuggestionParser.swift`:
+`Sources/BrainAidCore/SuggestionParser.swift`:
 
 ```swift
 import Foundation
@@ -936,14 +936,14 @@ public enum SuggestionParser {
 ### Task 7: ClaudeRunner
 
 **Files:**
-- Create: `Sources/TeleprompterCore/ClaudeRunner.swift`
-- Test: `Sources/TeleprompterTests/ClaudeRunnerTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/ClaudeRunner.swift`
+- Test: `Sources/BrainAidTests/ClaudeRunnerTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test** (fake `claude` scripts; the real one is only used in Task 13):
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 private func script(_ body: String) throws -> String {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("fakeclaude-\(UUID().uuidString).sh")
@@ -994,7 +994,7 @@ Register `await claudeRunnerTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error, `cannot find 'ClaudeRunner'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/ClaudeRunner.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/ClaudeRunner.swift`:
 
 ```swift
 import Foundation
@@ -1028,7 +1028,7 @@ public final class ClaudeRunner: SuggestionRunner, @unchecked Sendable {
     private let timeout: TimeInterval
 
     public init(binary: String, model: String, timeout: TimeInterval = 30) {
-        self.binary = TeleprompterConfig.expand(binary)
+        self.binary = BrainAidConfig.expand(binary)
         self.model = model
         self.timeout = timeout
     }
@@ -1103,8 +1103,8 @@ private final class ProcessBox: @unchecked Sendable {
 ### Task 8: Suggester (in-flight policy) and SuggestionLog
 
 **Files:**
-- Create: `Sources/TeleprompterCore/Suggester.swift`, `Sources/TeleprompterCore/SuggestionLog.swift`
-- Test: `Sources/TeleprompterTests/SuggesterTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/Suggester.swift`, `Sources/BrainAidCore/SuggestionLog.swift`
+- Test: `Sources/BrainAidTests/SuggesterTests.swift`, `main.swift`
 
 Policy (spec, revised):
 - At most one call in flight.
@@ -1115,7 +1115,7 @@ Policy (spec, revised):
 
 ```swift
 import Foundation
-import TeleprompterCore
+import BrainAidCore
 
 /// Each run() blocks until the test releases it; records what it was asked.
 final class GatedRunner: SuggestionRunner, @unchecked Sendable {
@@ -1219,7 +1219,7 @@ Register `await suggesterTests()`.
 
 - [ ] **Step 2: Run.** Expected: build errors for `Suggester`, `SuggestionState` and `SuggestionLog`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/Suggester.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/Suggester.swift`:
 
 ```swift
 import Foundation
@@ -1290,7 +1290,7 @@ public actor Suggester {
 }
 ```
 
-`Sources/TeleprompterCore/SuggestionLog.swift`:
+`Sources/BrainAidCore/SuggestionLog.swift`:
 
 ```swift
 import Foundation
@@ -1338,13 +1338,13 @@ public enum SuggestionLog {
 ### Task 9: Hotkey parsing and Carbon registration
 
 **Files:**
-- Create: `Sources/TeleprompterCore/Hotkey.swift`, `Sources/Teleprompter/GlobalHotkey.swift`
-- Test: `Sources/TeleprompterTests/HotkeyTests.swift`, `main.swift`
+- Create: `Sources/BrainAidCore/Hotkey.swift`, `Sources/BrainAid/GlobalHotkey.swift`
+- Test: `Sources/BrainAidTests/HotkeyTests.swift`, `main.swift`
 
 - [ ] **Step 1: Failing test**
 
 ```swift
-import TeleprompterCore
+import BrainAidCore
 
 func hotkeyTests() {
     suite("Hotkey") {
@@ -1360,7 +1360,7 @@ Register `hotkeyTests()`.
 
 - [ ] **Step 2: Run.** Expected: build error, `cannot find 'Hotkey'`.
 
-- [ ] **Step 3: Implement** `Sources/TeleprompterCore/Hotkey.swift`:
+- [ ] **Step 3: Implement** `Sources/BrainAidCore/Hotkey.swift`:
 
 ```swift
 /// A global hotkey in Carbon terms (virtual key code + modifier mask).
@@ -1396,11 +1396,11 @@ public enum Hotkey {
 }
 ```
 
-`Sources/Teleprompter/GlobalHotkey.swift`. `RegisterEventHotKey` needs no Accessibility permission:
+`Sources/BrainAid/GlobalHotkey.swift`. `RegisterEventHotKey` needs no Accessibility permission:
 
 ```swift
 import Carbon
-import TeleprompterCore
+import BrainAidCore
 
 /// One process-wide hotkey. The handler runs on the main thread.
 @MainActor
@@ -1440,8 +1440,8 @@ final class GlobalHotkey {
 ### Task 10: App wiring: context sheet, cards, triggers
 
 **Files:**
-- Create: `Sources/Teleprompter/ContextSheet.swift`, `Sources/Teleprompter/SuggestionCards.swift`
-- Modify: `Sources/Teleprompter/AppModel.swift`, `Sources/Teleprompter/ContentView.swift`
+- Create: `Sources/BrainAid/ContextSheet.swift`, `Sources/BrainAid/SuggestionCards.swift`
+- Modify: `Sources/BrainAid/AppModel.swift`, `Sources/BrainAid/ContentView.swift`
 
 Read the current `AppModel.swift` and `ContentView.swift` first; they come from stage 2, Task 11. The code below shows the **additions**. Merge them in, keeping stage 2 behaviour intact.
 
@@ -1463,7 +1463,7 @@ Read the current `AppModel.swift` and `ContentView.swift` first; they come from 
     private var triggerTimer: Timer?
     private var recordingFolder: String?
     private var recordingStartedAt: Date?
-    private var settings = TeleprompterConfig.load()     // mutable copy for recents/vault
+    private var settings = BrainAidConfig.load()     // mutable copy for recents/vault
 ```
 
 In `start()`, keep the existing code, but change the `LiveTranscriber` callbacks so they also keep `utterances` and feed the trigger:
@@ -1589,11 +1589,11 @@ When WLK becomes ready, call `resetBackoff()` on the transcriber. This lifts a p
 
 with `private func transcriberResetBackoff() async { await transcriber?.resetBackoff() }`.
 
-- [ ] **Step 2: SuggestionCards.** `Sources/Teleprompter/SuggestionCards.swift`:
+- [ ] **Step 2: SuggestionCards.** `Sources/BrainAid/SuggestionCards.swift`:
 
 ```swift
 import SwiftUI
-import TeleprompterCore
+import BrainAidCore
 
 struct SuggestionCards: View {
     @ObservedObject var model: AppModel
@@ -1666,12 +1666,12 @@ struct SuggestionCards: View {
 }
 ```
 
-- [ ] **Step 3: ContextSheet.** `Sources/Teleprompter/ContextSheet.swift`:
+- [ ] **Step 3: ContextSheet.** `Sources/BrainAid/ContextSheet.swift`:
 
 ```swift
 import AppKit
 import SwiftUI
-import TeleprompterCore
+import BrainAidCore
 
 struct ContextSheet: View {
     @ObservedObject var model: AppModel
@@ -1714,7 +1714,7 @@ struct ContextSheet: View {
         .onAppear { folder = model.contextFolder; prompt = model.contextPrompt }
     }
 
-    private var recents: [RecentContext] { TeleprompterConfig.load().recentContexts }
+    private var recents: [RecentContext] { BrainAidConfig.load().recentContexts }
 
     private func chooseFolder() {
         guard let vault = model.vaultPath else { return }
@@ -1749,14 +1749,14 @@ struct ContextSheet: View {
 
 In `header`, before the `Follow` toggle, add `Button("Context…") { model.showContextSheet = true }`.
 
-- [ ] **Step 5: Build.** Run `swift build && swift run TeleprompterTests`. Expected: success, with no new warnings.
+- [ ] **Step 5: Build.** Run `swift build && swift run BrainAidTests`. Expected: success, with no new warnings.
 - [ ] **Step 6: Commit** `git add Sources && git commit -m "feat: suggestion cards, context sheet and triggers in the app"`
 
 ---
 
 ### Task 11: Spec and README
 
-- [ ] **Step 1: Update the spec** `docs/superpowers/specs/2026-12-08-teleprompter-design.md` to match what was built:
+- [ ] **Step 1: Update the spec** `docs/superpowers/specs/2026-12-08-brain-aid-design.md` to match what was built:
   - Query terms rank rarest in the window first, then most recent.
   - The trigger fires on a `?` from the other side after 2 s of quiet.
   - The Suggester policy: auto triggers collapse, manual pre-empts.
@@ -1776,14 +1776,14 @@ In `header`, before the `Follow` toggle, add `Button("Context…") { model.showC
 
 ### Task 12: Real `claude -p` smoke test (no UI)
 
-- [ ] **Step 1:** Add an opt-in suite `suggestionIntegrationTests()` to `Sources/TeleprompterTests/Integration.swift`, guarded by `TELEPROMPTER_SUGGEST_INTEGRATION=1`. It should:
+- [ ] **Step 1:** Add an opt-in suite `suggestionIntegrationTests()` to `Sources/BrainAidTests/Integration.swift`, guarded by `BRAINAID_SUGGEST_INTEGRATION=1`. It should:
   - build a request from a fixture context (2 short notes), one fixture vault snippet, and a 6-line transcript ending in an `Others` question;
   - run `ClaudeRunner(binary: "~/.local/bin/claude", model: "sonnet")`;
   - parse the output and print the suggestion and the elapsed time;
   - expect non-empty `answers`, and every fact's `note` either nil or in `allowedNotes`.
 
   Register it with `await` before `finishTests()`.
-- [ ] **Step 2: Run** `TELEPROMPTER_SUGGEST_INTEGRATION=1 swift run TeleprompterTests`. Expected:
+- [ ] **Step 2: Run** `BRAINAID_SUGGEST_INTEGRATION=1 swift run BrainAidTests`. Expected:
   - a valid suggestion in about 5–10 s;
   - output starting with `{` and no preamble, which shows no user hook altered the output style.
 
@@ -1799,9 +1799,9 @@ In `header`, before the `Follow` toggle, add `Button("Context…") { model.showC
 
 ```bash
 mkdir -p /tmp/tp-rec && cp ~/Recordings/2026-12-04_13-31-30/{you,others}.m4a /tmp/tp-rec/
-echo '{"recorderSupportDir": "/tmp/fake-hearingaid"}' > ~/Library/Application\ Support/teleprompter/config.json
+echo '{"recorderSupportDir": "/tmp/fake-hearingaid"}' > ~/Library/Application\ Support/brain-aid/config.json
 scripts/fake-recorder.py /tmp/tp-rec --seconds 300 &
-scripts/make-app.sh && open dist/Teleprompter.app
+scripts/make-app.sh && open dist/BrainAid.app
 ```
 
 Note that `config.json` is overwritten here. Afterwards, restore any keys the user had set, such as `vaultPath`.

@@ -1,4 +1,4 @@
-# Teleprompter
+# Brain Aid
 
 A floating macOS window that shows a near-realtime "You" / "Others" transcript of your current call, and suggests answers, follow-up questions and facts from your notes. Audio comes from hearingaid via its `audio.sock` live stream. Transcription runs locally in a WhisperLiveKit (WLK) server that the app launches and supervises itself. Suggestions come from `claude -p`, grounded in a context folder and your Obsidian vault.
 
@@ -21,9 +21,9 @@ Verified end to end with real hearingaid in mic-only mode, and with the fake rec
 ## Build and run
 
 ```
-scripts/make-app.sh      # builds and ad hoc signs dist/Teleprompter.app
+scripts/make-app.sh      # builds and ad hoc signs dist/BrainAid.app
 scripts/make-icon.sh     # redraws Resources/AppIcon.icns (only after editing make-icon.swift)
-open dist/Teleprompter.app
+open dist/BrainAid.app
 ```
 
 The window floats above other apps, including full-screen ones, on every Space. The header shows a WLK status dot (green ready, yellow starting, red failed), the recorder state, Start / Mic only / Stop buttons (sent to hearingaid's control socket) and a Follow checkbox that auto-scrolls to the newest text.
@@ -34,7 +34,7 @@ The app starts WLK itself:
 wlk --backend mlx-whisper --model small.en --language en --pcm-input --host 127.0.0.1 --port 8765
 ```
 
-It restarts WLK with backoff if it dies and stops it on quit. The child's pid is kept in `~/Library/Application Support/teleprompter/wlk.pid`: if the app was killed without quitting, the next launch terminates the leftover `wlk` and starts a fresh one. A WLK server the app did not start (for example one you run by hand on the same port) is used as-is and checked every 5 s; if it stops answering, the app starts its own.
+It restarts WLK with backoff if it dies and stops it on quit. The child's pid is kept in `~/Library/Application Support/brain-aid/wlk.pid`: if the app was killed without quitting, the next launch terminates the leftover `wlk` and starts a fresh one. A WLK server the app did not start (for example one you run by hand on the same port) is used as-is and checked every 5 s; if it stops answering, the app starts its own.
 
 hearingaid handles one control command at a time, and `stop` only replies once its post-processing (whisper) is done, which can take minutes. The app therefore waits for every reply: while a command is out, the header says "waiting for hearingaid…" and the buttons are disabled. After any stop, including one issued outside the app (for example `hearingaid stop` in a terminal), the header shows "transcribing last call…" until hearingaid answers a `status` request, then "idle".
 
@@ -74,7 +74,7 @@ Every suggestion is appended to `suggestions.md` in the recording's folder, next
 
 ## Configuration
 
-Optional file: `~/Library/Application Support/teleprompter/config.json`. Every key is optional; a missing or empty file gives the defaults. Each key falls back to its default on its own, so one wrong value does not reset the others. A file that is not a JSON object is reported in the window, the app runs on defaults, and it never overwrites that file. The app writes `vaultPath` and `recentContexts` when you apply a context, keeping any other keys.
+Optional file: `~/Library/Application Support/brain-aid/config.json`. Every key is optional; a missing or empty file gives the defaults. Each key falls back to its default on its own, so one wrong value does not reset the others. A file that is not a JSON object is reported in the window, the app runs on defaults, and it never overwrites that file. The app writes `vaultPath` and `recentContexts` when you apply a context, keeping any other keys. The app was called Teleprompter: on first launch it moves an existing `~/Library/Application Support/teleprompter` folder to `brain-aid`, so your config and recent contexts carry over.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -105,16 +105,16 @@ Then set `"recorderSupportDir": "/tmp/fake-hearingaid"` in the config and launch
 ## Tests
 
 ```
-swift run TeleprompterTests
+swift run BrainAidTests
 ```
 
 A dependency-free runner. The opt-in integration run needs `wlk` running on the configured port and the fake recorder serving `/tmp/fake-hearingaid/audio.sock`:
 
 ```
-TELEPROMPTER_INTEGRATION=1 swift run TeleprompterTests
+BRAINAID_INTEGRATION=1 swift run BrainAidTests
 ```
 
-Optional env vars: `TELEPROMPTER_INTEGRATION_SECONDS` (default 25) and `TELEPROMPTER_INTEGRATION_DUMP=<file>` to write the final transcript.
+Optional env vars: `BRAINAID_INTEGRATION_SECONDS` (default 25) and `BRAINAID_INTEGRATION_DUMP=<file>` to write the final transcript.
 
 ## Privacy
 
@@ -124,4 +124,4 @@ Suggestions do send data to Anthropic, through `claude -p`: the transcript windo
 
 ## More
 
-Design: `docs/superpowers/specs/2026-12-08-teleprompter-design.md`. Plans: `docs/superpowers/plans/`.
+Design: `docs/superpowers/specs/2026-12-08-brain-aid-design.md`. Plans: `docs/superpowers/plans/`.
