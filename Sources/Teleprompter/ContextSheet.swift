@@ -1,0 +1,90 @@
+import AppKit
+import SwiftUI
+import TeleprompterCore
+
+struct ContextSheet: View {
+    @ObservedObject var model: AppModel
+    @State private var vaults: [ObsidianVault] = []
+    @State private var vault = ""                 // "" = no vault
+    @State private var folder = ""
+    @State private var prompt = ""
+    @State private var note: String?
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Conversation context").font(.headline)
+            Picker("Vault", selection: $vault) {
+                Text("None").tag("")
+                ForEach(vaults, id: \.path) { Text($0.name).tag($0.path) }
+            }
+            HStack {
+                TextField("Folder (vault-relative, or an absolute path)", text: $folder)
+                Button("Choose…") { chooseFolder() }
+            }
+            if let note { Text(note).font(.caption).foregroundStyle(.orange) }
+            Text("Prompt — what you want from this conversation").font(.caption)
+            TextEditor(text: $prompt).font(.body).frame(minHeight: 80).border(.separator)
+            if !model.recents.isEmpty {
+                Text("Recent").font(.caption)
+                ForEach(model.recents, id: \.folder) { r in
+                    Button(r.folder) { folder = r.folder; prompt = r.prompt; note = nil }.buttonStyle(.link)
+                }
+            }
+            if model.context.truncated {
+                Text("Context folder is larger than \(model.config.contextCapBytes / 1000) KB — later notes were left out.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+            HStack {
+                if model.loadingContext {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Text("\(model.context.notes.count) notes, \(model.context.bytes / 1000) KB").font(.caption)
+                }
+                Spacer()
+                Button("Cancel") { dismiss() }
+                Button("Apply") {
+                    model.applyContext(vault: vault.isEmpty ? nil : vault,
+                                       folder: folder.trimmingCharacters(in: .whitespacesAndNewlines), prompt: prompt)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding()
+        .frame(width: 460)
+        .onAppear {
+            vaults = ObsidianVaults.load()
+            vault = model.vaultPath ?? ""
+            // A configured vault Obsidian doesn't list still needs a picker entry.
+            if !vault.isEmpty, !vaults.contains(where: { $0.path == vault }) {
+                vaults.insert(ObsidianVault(name: (vault as NSString).lastPathComponent, path: vault), at: 0)
+            }
+            folder = model.contextFolder
+            prompt = model.contextPrompt
+        }
+    }
+
+    /// Any folder: inside the vault it is stored vault-relative, elsewhere
+    /// absolute. The vault root itself is refused — it is searched anyway.
+    private func chooseFolder() {
+        let v = vault.isEmpty ? nil : vault
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: TeleprompterConfig.expand(v ?? "~"), isDirectory: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let stored = ContextStore.storedFolder(url, vaultPath: v)
+        if stored.isEmpty {
+            note = "That is the whole vault, which suggestions search anyway: pick a folder inside it."
+            return
+        }
+        note = nil
+        folder = stored
+        let promptFile = url.appendingPathComponent(ContextStore.promptFile)
+        if prompt.isEmpty, let text = try? String(contentsOf: promptFile, encoding: .utf8) {
+            prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+}
