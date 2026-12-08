@@ -30,22 +30,33 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
 
     public init() {}
 
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case wlkBinary, wlkModel, wlkBackend, wlkPort, recorderSupportDir, vaultPath, claudeBinary,
+             rgBinary, suggestionModel, contextCapBytes, transcriptWindowSeconds, hotkey, recentContexts
+    }
+
+    /// Each key falls back to its default on its own: a missing or wrongly
+    /// typed key does not reset the others. Throws only when the data is not
+    /// a JSON object.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = TeleprompterConfig()
-        wlkBinary = try c.decodeIfPresent(String.self, forKey: .wlkBinary) ?? d.wlkBinary
-        wlkModel = try c.decodeIfPresent(String.self, forKey: .wlkModel) ?? d.wlkModel
-        wlkBackend = try c.decodeIfPresent(String.self, forKey: .wlkBackend) ?? d.wlkBackend
-        wlkPort = try c.decodeIfPresent(Int.self, forKey: .wlkPort) ?? d.wlkPort
-        recorderSupportDir = try c.decodeIfPresent(String.self, forKey: .recorderSupportDir) ?? d.recorderSupportDir
-        vaultPath = try c.decodeIfPresent(String.self, forKey: .vaultPath) ?? d.vaultPath
-        claudeBinary = try c.decodeIfPresent(String.self, forKey: .claudeBinary) ?? d.claudeBinary
-        rgBinary = try c.decodeIfPresent(String.self, forKey: .rgBinary) ?? d.rgBinary
-        suggestionModel = try c.decodeIfPresent(String.self, forKey: .suggestionModel) ?? d.suggestionModel
-        contextCapBytes = try c.decodeIfPresent(Int.self, forKey: .contextCapBytes) ?? d.contextCapBytes
-        transcriptWindowSeconds = try c.decodeIfPresent(Int.self, forKey: .transcriptWindowSeconds) ?? d.transcriptWindowSeconds
-        hotkey = try c.decodeIfPresent(String.self, forKey: .hotkey) ?? d.hotkey
-        recentContexts = try c.decodeIfPresent([RecentContext].self, forKey: .recentContexts) ?? d.recentContexts
+        func get<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
+        }
+        wlkBinary = get(.wlkBinary, d.wlkBinary)
+        wlkModel = get(.wlkModel, d.wlkModel)
+        wlkBackend = get(.wlkBackend, d.wlkBackend)
+        wlkPort = get(.wlkPort, d.wlkPort)
+        recorderSupportDir = get(.recorderSupportDir, d.recorderSupportDir)
+        vaultPath = (try? c.decodeIfPresent(String.self, forKey: .vaultPath)) ?? d.vaultPath
+        claudeBinary = get(.claudeBinary, d.claudeBinary)
+        rgBinary = get(.rgBinary, d.rgBinary)
+        suggestionModel = get(.suggestionModel, d.suggestionModel)
+        contextCapBytes = get(.contextCapBytes, d.contextCapBytes)
+        transcriptWindowSeconds = get(.transcriptWindowSeconds, d.transcriptWindowSeconds)
+        hotkey = get(.hotkey, d.hotkey)
+        recentContexts = get(.recentContexts, d.recentContexts)
     }
 
     public static func expand(_ path: String) -> String {
@@ -63,13 +74,30 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
         return url
     }
 
-    /// Loads the config file; a missing or unreadable file gives the defaults.
-    public static func load() -> TeleprompterConfig {
-        let url = supportDir.appendingPathComponent("config.json")
-        guard let data = try? Data(contentsOf: url),
-              let c = try? JSONDecoder().decode(TeleprompterConfig.self, from: data) else { return .init() }
-        return c
+    public static var fileURL: URL { supportDir.appendingPathComponent("config.json") }
+
+    /// The config file could not be read or is not a JSON object.
+    public struct FileError: LocalizedError {
+        public var path: String
+        public var reason: String
+        public var errorDescription: String? { "\(path): \(reason)" }
     }
+
+    /// The config, and an error when the file exists but cannot be used. A
+    /// missing file is not an error. On error the defaults are returned, and
+    /// `save(to:)` will refuse to replace the file: show the error instead.
+    public static func loadReporting(from url: URL = fileURL) -> (TeleprompterConfig, Error?) {
+        guard FileManager.default.fileExists(atPath: url.path) else { return (.init(), nil) }
+        do {
+            let data = try Data(contentsOf: url)
+            return (try JSONDecoder().decode(TeleprompterConfig.self, from: data), nil)
+        } catch {
+            return (.init(), FileError(path: url.path, reason: String(describing: error)))
+        }
+    }
+
+    /// The config file, or the defaults when it is missing or unusable.
+    public static func load() -> TeleprompterConfig { loadReporting().0 }
 
     /// Most recent first; one entry per folder; at most five.
     public mutating func remember(_ ctx: RecentContext) {
@@ -78,14 +106,26 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
         if recentContexts.count > 5 { recentContexts.removeLast(recentContexts.count - 5) }
     }
 
-    /// Writes config.json (pretty, sorted). Errors are returned, not thrown,
-    /// so the UI can show them.
+    /// Writes config.json (pretty, sorted). Keys this version does not know
+    /// are kept from the existing file. An existing file that is not a JSON
+    /// object is left alone and an error returned. Errors are returned, not
+    /// thrown, so the UI can show them.
     @discardableResult
-    public func save() -> Error? {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    public func save(to url: URL = fileURL) -> Error? {
         do {
-            try encoder.encode(self).write(to: Self.supportDir.appendingPathComponent("config.json"), options: .atomic)
+            var merged: [String: Any] = [:]
+            if FileManager.default.fileExists(atPath: url.path) {
+                guard let old = try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+                    return FileError(path: url.path, reason: "not a JSON object; not overwritten")
+                }
+                merged = old
+                for key in CodingKeys.allCases { merged.removeValue(forKey: key.stringValue) }
+            }
+            let mine = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
+            merged.merge(mine) { _, new in new }
+            let data = try JSONSerialization.data(withJSONObject: merged,
+                                                  options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+            try data.write(to: url, options: .atomic)
             return nil
         } catch { return error }
     }
