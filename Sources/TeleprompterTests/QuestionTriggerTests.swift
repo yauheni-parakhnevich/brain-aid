@@ -93,21 +93,39 @@ func questionTriggerTests() {
         }
         expectEqual(q.tick(now: at(10)), "Who runs it?")
 
-        // Revising the fired question away lets a new one at the same place fire.
-        var r = QuestionTrigger()
-        r.observe(TextDelta(track: .others, text: "Is it ready?", at: 0), now: at(20))
-        expectEqual(r.tick(now: at(22)), "Is it ready?")
-        r.observe(TextDelta(track: .others, text: ". Why?", at: 0, replaced: 7), now: at(23))
-        expectEqual(r.tick(now: at(25)), "Why?", "fired text replaced, so the new question is new")
+        // A revision reaching back to the fired question's first character
+        // (whole-line delta) still doesn't re-fire it.
+        var tt2 = TrackTranscript(track: .others)
+        var w = QuestionTrigger()
+        for d in tt2.apply([WLKLine(speaker: 1, text: "How big is the cluster? Roughly", start: 0, end: 2)]) {
+            w.observe(d, now: at(20))
+        }
+        expectEqual(w.tick(now: at(23)), "How big is the cluster?")
+        let whole = tt2.apply([WLKLine(speaker: 1, text: "how big is the cluster? Roughly speaking", start: 0, end: 4)])
+        expectEqual(whole, [TextDelta(track: .others, text: "how big is the cluster? Roughly speaking", at: 4,
+                                      replaced: 31)], "fixture")
+        for d in whole { w.observe(d, now: at(24)) }
+        expectEqual(w.tick(now: at(27)), nil, "whole-line revision of a fired question")
 
-        // Tail trimming keeps the fired position: long speech after a fired
-        // question doesn't make it fire again, and a later question still fires.
+        // A fired "?" revised into "." and then a new line's question: fires.
+        var r = QuestionTrigger()
+        r.observe(TextDelta(track: .others, text: "Is it ready?", at: 0), now: at(30))
+        expectEqual(r.tick(now: at(32)), "Is it ready?")
+        r.observe(TextDelta(track: .others, text: ".", at: 0, replaced: 1), now: at(33))
+        r.observe(TextDelta(track: .others, text: "Why?", at: 0), now: at(33.5))
+        expectEqual(r.tick(now: at(36)), "Why?")
+
+        // Tail trimming shifts the fired position with the text: a question
+        // fired near the end of a nearly full tail, then more speech that
+        // pushes it out with a new question followed by a statement.
         var long = QuestionTrigger()
-        long.observe(TextDelta(track: .others, text: "Ready?", at: 0), now: at(30))
-        expectEqual(long.tick(now: at(32)), "Ready?")
-        long.observe(TextDelta(track: .others, text: String(repeating: " blah", count: 130), at: 0), now: at(33))
-        expectEqual(long.tick(now: at(36)), nil)
-        long.observe(TextDelta(track: .others, text: ". Done?", at: 0), now: at(37))
-        expectEqual(long.tick(now: at(40)), "Done?")
+        long.observe(TextDelta(track: .others, text: String(repeating: "Blah. ", count: 95) + "Ready?", at: 0),
+                     now: at(40))
+        expectEqual(long.tick(now: at(42)), "Ready?")
+        long.observe(TextDelta(track: .others, text: " Ok. Done? And then we keep talking about other things.",
+                               at: 0), now: at(43))
+        expectEqual(long.tick(now: at(46)), "Done?", "new question after trimming still fires")
+        long.observe(TextDelta(track: .others, text: " More.", at: 0), now: at(47))
+        expectEqual(long.tick(now: at(50)), nil, "and only once")
     }
 }

@@ -17,8 +17,6 @@ public struct QuestionTrigger: Sendable {
         guard d.track == .others || d.track == .room else { return }
         // A revised line replaces the tail's last `replaced` characters.
         tail = String(tail.dropLast(min(d.replaced, tail.count)))
-        // Text the revision removed can't have been fired; a new question there is new.
-        firedEnd = min(firedEnd, tail.count)
         // A new WLK line's delta is trimmed, so it can start right after the
         // previous sentence's "?" or "."; keep the sentence boundary visible.
         // A revision continues the same line, so it needs no space.
