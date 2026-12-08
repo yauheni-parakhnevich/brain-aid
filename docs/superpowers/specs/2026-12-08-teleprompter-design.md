@@ -103,6 +103,14 @@ socket vanishes it reconnects every 2 s.
 - Restarts on unexpected exit, with backoff. stderr goes to
   `~/Library/Logs/teleprompter-wlk.log`.
 - Started on app launch, terminated on app quit.
+- The child's pid goes to `wlk.pid` in the app's support folder. On launch,
+  a live process from that pidfile whose command line is `wlk` on our port
+  (left by an app that was killed) is terminated (SIGTERM, then SIGKILL) and
+  replaced.
+- A server on the port that the app did not launch is used, but polled
+  every 5 s; when it stops answering, the app launches its own.
+- Readiness only counts while our own child is running, so a server that
+  dies before it is ready grows the backoff.
 
 **`LiveTranscriber`** — per active track, one WebSocket
 (`URLSessionWebSocketTask`) to `/asr`:
@@ -186,9 +194,15 @@ resizable.
 - **Header:** recording state, Start / Start mic-only / Stop (via
   `RecorderLink`), WLK status dot, context picker (folder + prompt).
   Recording state comes from `audio.sock` events, not from polling
-  `control.sock`, which blocks while hearingaid post-processes. Stop is sent
-  asynchronously: the UI switches to "processing" on the `stopped` event and
-  never waits for the control reply.
+  `control.sock`, which blocks while hearingaid post-processes. Commands are
+  sent from a background thread and wait for the reply without a timeout
+  (hearingaid runs a queued command anyway once it is free). While one is
+  out, the header says "waiting for hearingaid…" and the buttons are
+  disabled; a `started` or `state` event also releases them. After any
+  `stopped` event, wherever the stop came from, the header shows
+  "transcribing last call…" until hearingaid answers again: the reply to our
+  own `stop`, or else a `status` request sent for the purpose (retried every
+  5 s if it fails).
 - **Left:** transcript, as turns labelled You/Others: WLK lines (which can
   run for minutes) are split into sentences and interleaved across tracks by
   time (`Timeline.turns`). Text grows in place as WLK revises it; there is no
@@ -232,6 +246,7 @@ back to defaults:
 | hearingaid daemon not running/installed | Banner "recorder unavailable"; Start disabled; reconnect loop |
 | `wlk` missing / fails to start | Banner with log path; transcript pane empty; recording still works (batch transcript unaffected) |
 | WebSocket drops mid-call | Reconnect; audio during the gap is lost from the live view only |
+| WLK keeps closing sessions without transcribing | After 3 such drops in a row on a track, a banner points to the WLK log |
 | Slow consumer | Daemon drops oldest audio for that subscriber; capture never blocks |
 | `claude` fails / times out (30 s) | Cards show the error; next trigger retries |
 | Vault search timeout | Suggest without vault snippets |

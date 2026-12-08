@@ -31,9 +31,9 @@ The app starts WLK itself:
 wlk --backend mlx-whisper --model small.en --language en --pcm-input --host 127.0.0.1 --port 8765
 ```
 
-It restarts WLK with backoff if it dies and stops it on quit.
+It restarts WLK with backoff if it dies and stops it on quit. The child's pid is kept in `~/Library/Application Support/teleprompter/wlk.pid`: if the app was killed without quitting, the next launch terminates the leftover `wlk` and starts a fresh one. A WLK server the app did not start (for example one you run by hand on the same port) is used as-is and checked every 5 s; if it stops answering, the app starts its own.
 
-Known gap: a stop issued outside the app (for example `hearingaid stop` in a terminal) shows "idle" instead of "transcribing last call...".
+hearingaid handles one control command at a time, and `stop` only replies once its post-processing (whisper) is done, which can take minutes. The app therefore waits for every reply: while a command is out, the header says "waiting for hearingaid…" and the buttons are disabled. After any stop, including one issued outside the app (for example `hearingaid stop` in a terminal), the header shows "transcribing last call…" until hearingaid answers a `status` request, then "idle".
 
 ## Configuration
 
@@ -55,7 +55,7 @@ Optional file: `~/Library/Application Support/teleprompter/config.json`. Every k
 scripts/fake-recorder.py <recording-folder> [--dir /tmp/fake-hearingaid] [--seconds 300]
 ```
 
-Then set `"recorderSupportDir": "/tmp/fake-hearingaid"` in the config and launch the app. The fake has no control socket, so Start/Stop buttons will report an error.
+Then set `"recorderSupportDir": "/tmp/fake-hearingaid"` in the config and launch the app. The fake has no control socket, so Start/Stop buttons will report an error, and after its `stopped` event the header stays on "transcribing last call…" until the fake drops the connection.
 
 ## Tests
 
