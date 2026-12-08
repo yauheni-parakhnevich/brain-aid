@@ -24,10 +24,11 @@ struct ContextSheet: View {
             }
             if let note { Text(note).font(.caption).foregroundStyle(.orange) }
             Text("Prompt — what you want from this conversation").font(.caption)
-            TextEditor(text: $prompt).font(.body).frame(minHeight: 80).border(.separator)
+            TextEditor(text: $prompt).font(.body).frame(minHeight: 80, idealHeight: 120, maxHeight: 200).border(.separator)
             if !model.recents.isEmpty {
                 Text("Recent").font(.caption)
-                ForEach(model.recents, id: \.folder) { r in
+                // By position: a hand-edited config.json may repeat a folder.
+                ForEach(Array(model.recents.enumerated()), id: \.offset) { _, r in
                     Button(r.folder) { folder = r.folder; prompt = r.prompt; note = nil }.buttonStyle(.link)
                 }
             }
@@ -56,14 +57,26 @@ struct ContextSheet: View {
         .onAppear {
             vaults = ObsidianVaults.load()
             vault = model.vaultPath ?? ""
-            // A configured vault Obsidian doesn't list still needs a picker entry.
-            if !vault.isEmpty, !vaults.contains(where: { $0.path == vault }) {
+            // The configured vault may be spelled differently ("~/…", a
+            // trailing "/"): select Obsidian's entry rather than add a twin.
+            // A vault Obsidian doesn't list still needs a picker entry.
+            if !vault.isEmpty, let same = vaults.first(where: { Self.samePath($0.path, vault) }) {
+                vault = same.path
+            } else if !vault.isEmpty {
                 vaults.insert(ObsidianVault(name: (vault as NSString).lastPathComponent, path: vault), at: 0)
             }
             folder = model.contextFolder
             prompt = model.contextPrompt
         }
     }
+
+    private static func normalised(_ path: String) -> String {
+        var p = TeleprompterConfig.expand(path)
+        while p.count > 1, p.hasSuffix("/") { p.removeLast() }
+        return p
+    }
+
+    private static func samePath(_ a: String, _ b: String) -> Bool { normalised(a) == normalised(b) }
 
     /// Any folder: inside the vault it is stored vault-relative, elsewhere
     /// absolute. The vault root itself is refused — it is searched anyway.
