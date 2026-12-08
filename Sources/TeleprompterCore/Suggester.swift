@@ -3,7 +3,9 @@ import Foundation
 public enum SuggestionState: Equatable, Sendable {
     case idle
     case running(SuggestionTrigger)
-    case ready(Suggestion, SuggestionTrigger, Date)
+    /// The suggestion, its trigger, when it arrived, and when the trigger
+    /// fired (the time a log entry is stamped with).
+    case ready(Suggestion, SuggestionTrigger, Date, firedAt: Date)
     case failed(String)
 }
 
@@ -13,7 +15,7 @@ public actor Suggester {
     private let runner: SuggestionRunner
     private let onState: @Sendable (SuggestionState) -> Void
     private var task: Task<Void, Never>?
-    private var pending: (SuggestionTrigger, Build)?
+    private var pending: (SuggestionTrigger, Date, Build)?
     private var generation = 0
 
     public init(runner: SuggestionRunner, onState: @escaping @Sendable (SuggestionState) -> Void) {
@@ -21,14 +23,15 @@ public actor Suggester {
         self.onState = onState
     }
 
-    public func request(_ trigger: SuggestionTrigger, build: @escaping Build) {
+    /// `firedAt` is when the trigger fired; it comes back in `.ready`.
+    public func request(_ trigger: SuggestionTrigger, firedAt: Date = Date(), build: @escaping Build) {
         switch trigger {
         case .manual:
             pending = nil
             task?.cancel()
-            start(trigger, build)
+            start(trigger, firedAt, build)
         case .question:
-            if task != nil { pending = (trigger, build) } else { start(trigger, build) }
+            if task != nil { pending = (trigger, firedAt, build) } else { start(trigger, firedAt, build) }
         }
     }
 
@@ -42,7 +45,7 @@ public actor Suggester {
         onState(.idle)
     }
 
-    private func start(_ trigger: SuggestionTrigger, _ build: @escaping Build) {
+    private func start(_ trigger: SuggestionTrigger, _ firedAt: Date, _ build: @escaping Build) {
         generation += 1
         let gen = generation
         onState(.running(trigger))
@@ -52,7 +55,8 @@ public actor Suggester {
             let state: SuggestionState?
             do {
                 let out = try await runner.run(request)
-                state = .ready(SuggestionParser.parse(out, allowedNotes: request.allowedNotes), trigger, Date())
+                state = .ready(SuggestionParser.parse(out, allowedNotes: request.allowedNotes), trigger, Date(),
+                               firedAt: firedAt)
             } catch SuggesterError.cancelled {
                 state = nil
             } catch is CancellationError {
@@ -68,9 +72,9 @@ public actor Suggester {
         guard gen == generation else { return }      // superseded by a manual request or cancel()
         task = nil
         if let state { onState(state) }
-        if let (t, b) = pending {
+        if let (t, f, b) = pending {
             pending = nil
-            start(t, b)
+            start(t, f, b)
         }
     }
 }

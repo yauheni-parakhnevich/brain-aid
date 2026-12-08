@@ -13,7 +13,7 @@ func suggestionPanelTests() {
         expectEqual(p.running, .manual)
         expect(p.shown == nil, "nothing to show yet")
 
-        p.apply(.ready(a, .manual, t0))
+        p.apply(.ready(a, .manual, t0, firedAt: t0))
         expectEqual(p.shown?.suggestion, a)
         expectEqual(p.shown?.at, t0)
         expect(p.running == nil, "not running once ready")
@@ -29,7 +29,7 @@ func suggestionPanelTests() {
 
         p.apply(.running(.manual))
         expect(p.failure == nil, "failure cleared by a new call")
-        p.apply(.ready(b, .manual, t1))
+        p.apply(.ready(b, .manual, t1, firedAt: t0))
         expectEqual(p.shown?.suggestion, b, "replaced by the newer one")
         expectEqual(p.shown?.at, t1)
 

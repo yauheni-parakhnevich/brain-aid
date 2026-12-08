@@ -213,9 +213,13 @@ extension AppModel {
         } else {
             hotkeyProblem = "can't parse hotkey \"\(config.hotkey)\""
         }
-        triggerTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // Common modes: keep ticking while a menu, NSOpenPanel or live resize
+        // runs the main run loop in another mode.
+        let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tickTrigger() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        triggerTimer = timer
     }
 
     /// Loads the context folder (off the main thread: a folder outside the
@@ -248,6 +252,10 @@ extension AppModel {
             guard generation == self.contextGeneration else { return }   // superseded
             self.loadingContext = false
             switch result {
+            case .success(let bundle) where bundle.folder.isEmpty && bundle.insideVault:
+                // The vault root typed by hand: refused like Choose… does.
+                self.context = .empty
+                self.settingsProblem = "\(folder) is the whole vault, which suggestions search anyway: pick a folder inside it"
             case .success(let bundle):
                 self.context = bundle
                 self.contextFolder = bundle.folder
@@ -286,36 +294,56 @@ extension AppModel {
 
     private func requestSuggestion(_ t: SuggestionTrigger) {
         guard let suggester else { return }
-        // Snapshot what the build needs; it runs off the main actor (rg blocks).
-        let utterances = self.utterances, context = self.context, prompt = self.contextPrompt
-        let vault = vaultPath.map(TeleprompterConfig.expand), cfg = config
-        let recent = turns.suffix(3).map(\.text)
-        Task {
-            await suggester.request(t) {
-                await Self.makeRequest(t, utterances: utterances, recent: recent, context: context, prompt: prompt,
-                                       vault: vault, config: cfg)
+        let firedAt = Date()
+        let window = Double(config.transcriptWindowSeconds)
+        Task { [weak self] in
+            // The build runs when the call starts, not now: an auto call
+            // queued behind a running one sees the transcript as it is then.
+            await suggester.request(t, firedAt: firedAt) { [weak self] in
+                guard let snap = await self?.snapshot() else {   // the app is going away
+                    return PromptBuilder.build(trigger: t, contextPrompt: "", context: .empty, snippets: [],
+                                               transcript: [], windowSeconds: window)
+                }
+                return await Self.makeRequest(t, snap)
             }
         }
     }
 
+    /// What a suggestion request is built from, taken on the main actor.
+    private struct Snapshot: Sendable {
+        var utterances: [Utterance]
+        var recent: [String]
+        var context: ContextBundle
+        var prompt: String
+        var vault: String?
+        var config: TeleprompterConfig
+    }
+
+    private func snapshot() -> Snapshot {
+        Snapshot(utterances: utterances, recent: turns.suffix(3).map(\.text), context: context, prompt: contextPrompt,
+                 vault: vaultPath.map(TeleprompterConfig.expand), config: config)
+    }
+
     /// Runs on the generic executor: vault search blocks its thread.
-    nonisolated private static func makeRequest(_ t: SuggestionTrigger, utterances: [Utterance], recent: [String],
-                                                context: ContextBundle, prompt: String, vault: String?,
-                                                config: TeleprompterConfig) async -> SuggestionRequest {
-        let window = Double(config.transcriptWindowSeconds)
-        let terms = VaultSearch.queryTerms(recent: recent,
-                                           window: PromptBuilder.transcriptText(utterances, windowSeconds: window))
-        let snippets = vault.map {
-            VaultSearch.search(terms: terms, vault: $0, excludeFolder: context.vaultSearchExclude, rgBinary: config.rgBinary)
+    nonisolated private static func makeRequest(_ t: SuggestionTrigger, _ s: Snapshot) async -> SuggestionRequest {
+        let window = Double(s.config.transcriptWindowSeconds)
+        let terms = VaultSearch.queryTerms(recent: s.recent,
+                                           window: PromptBuilder.transcriptText(s.utterances, windowSeconds: window))
+        let snippets = s.vault.map {
+            VaultSearch.search(terms: terms, vault: $0, excludeFolder: s.context.vaultSearchExclude,
+                               rgBinary: s.config.rgBinary)
         } ?? []
-        return PromptBuilder.build(trigger: t, contextPrompt: prompt, context: context, snippets: snippets,
-                                   transcript: utterances, windowSeconds: window)
+        return PromptBuilder.build(trigger: t, contextPrompt: s.prompt, context: s.context, snippets: snippets,
+                                   transcript: s.utterances, windowSeconds: window)
     }
 
     private func suggestionChanged(_ state: SuggestionState) {
         panel.apply(state)
-        guard case .ready(let s, let t, let at) = state, let folder = recordingFolder else { return }
-        let elapsed = recordingStartedAt.map { at.timeIntervalSince($0) } ?? 0
+        // `recordingFolder` is kept after `stopped` on purpose: a suggestion
+        // for the last questions, arriving after Stop, still belongs to that
+        // call's suggestions.md. A new `started` replaces it.
+        guard case .ready(let s, let t, _, let firedAt) = state, let folder = recordingFolder else { return }
+        let elapsed = recordingStartedAt.map { firedAt.timeIntervalSince($0) } ?? 0
         let entry = SuggestionLog.entry(trigger: t, suggestion: s, elapsed: elapsed)
         Task.detached { SuggestionLog.append(entry, folder: folder) }
     }

@@ -41,17 +41,20 @@ func suggesterTests() async {
         let json = #"{"answers":["A"],"questions":[],"facts":[]}"#
 
         // Auto while busy: collapse into ONE pending, built when it starts.
-        await s.request(.question("q1"), build: req("r1"))
+        let fired1 = Date(timeIntervalSince1970: 1), fired3 = Date(timeIntervalSince1970: 3)
+        await s.request(.question("q1"), firedAt: fired1, build: req("r1"))
         expect(await waitUntil { runner.waiting == 1 })
-        await s.request(.question("q2"), build: req("r2"))
-        await s.request(.question("q3"), build: req("r3"))
+        await s.request(.question("q2"), firedAt: Date(timeIntervalSince1970: 2), build: req("r2"))
+        await s.request(.question("q3"), firedAt: fired3, build: req("r3"))
         runner.release(json)
         expect(await waitUntil { runner.waiting == 1 && runner.inputs.count == 2 }, "pending one started")
+        expect(states.items.contains { if case .ready(_, .question("q1"), _, fired1) = $0 { return true }; return false },
+               "q1's result carries the time q1 fired")
         expectEqual(runner.inputs, ["r1", "r3"], "q2 collapsed into q3")
         runner.release(json)
         expect(await waitUntil {
-            if case .ready(_, .question("q3"), _) = states.items.last { return true }; return false
-        })
+            if case .ready(_, .question("q3"), _, fired3) = states.items.last { return true }; return false
+        }, "the pending call's result carries the time its own trigger fired")
 
         // Manual pre-empts the running call and drops pending.
         await s.request(.question("q4"), build: req("r4"))
@@ -62,7 +65,7 @@ func suggesterTests() async {
         expectEqual(runner.inputs.last, "m1")
         runner.release(json)
         expect(await waitUntil {
-            if case .ready(let sug, .manual, _) = states.items.last { return sug.answers == ["A"] }; return false
+            if case .ready(let sug, .manual, _, _) = states.items.last { return sug.answers == ["A"] }; return false
         }, "manual result shown")
         try await Task.sleep(nanoseconds: 100_000_000)
         expect(!runner.inputs.contains("r5"), "pending auto dropped by manual")
@@ -83,7 +86,7 @@ func suggesterTests() async {
         expectEqual(runner.inputs.suffix(2), ["r6", "r8"], "pending q7 dropped")
         runner.release(json)
         expect(await waitUntil {
-            if case .ready(_, .question("q8"), _) = states.items.last { return true }; return false
+            if case .ready(_, .question("q8"), _, _) = states.items.last { return true }; return false
         })
         try await Task.sleep(nanoseconds: 100_000_000)
         expect(!runner.inputs.contains("r7"), "pending never ran")

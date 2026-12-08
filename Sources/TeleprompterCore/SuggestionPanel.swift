@@ -19,7 +19,7 @@ public struct SuggestionPanel: Equatable, Sendable {
     public mutating func apply(_ s: SuggestionState) {
         state = s
         switch s {
-        case .ready(let suggestion, let trigger, let at): shown = Shown(suggestion: suggestion, trigger: trigger, at: at)
+        case .ready(let suggestion, let trigger, let at, _): shown = Shown(suggestion: suggestion, trigger: trigger, at: at)
         case .idle: shown = nil
         case .running, .failed: break
         }
