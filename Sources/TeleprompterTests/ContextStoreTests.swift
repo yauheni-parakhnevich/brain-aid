@@ -110,9 +110,56 @@ func contextStoreTests() {
         expectEqual(ContextStore.storedFolder(folder, vaultPath: nil), abs)
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         expectEqual(ContextStore.folderURL("~/Notes", vaultPath: vp)?.path, home + "/Notes")
+        expectEqual(ContextStore.folderURL("~", vaultPath: vp)?.standardizedFileURL.path, home,
+                    "bare ~ is the home directory, not a vault folder")
         expectEqual(ContextStore.folderURL("Tech", vaultPath: nil), nil, "relative needs a vault")
         // A sibling whose name starts with the vault's is outside.
         let sibling = URL(fileURLWithPath: vault.path + "-old/x")
         expectEqual(ContextStore.storedFolder(sibling, vaultPath: vp), sibling.path)
+    }
+
+    suite("ContextStore symlinks") {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("tpsym-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: base) }
+        func write(_ rel: String, _ text: String) throws {
+            let url = base.appendingPathComponent(rel)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: url, atomically: true, encoding: .utf8)
+        }
+        func link(_ rel: String, to target: String) throws {
+            let url = base.appendingPathComponent(rel)
+            try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: url, withDestinationURL: base.appendingPathComponent(target))
+        }
+        try write("vault/Tech/k.md", "vault note")
+        try write("vault/Tech/_prompt.md", "Tech prompt")
+        try write("ext/n.md", "outside note")
+        try write("ext/_prompt.md", "Ext prompt")
+        try write("elsewhere/real.md", "linked file")
+        try link("techlink", to: "vault/Tech")
+        try link("vault/Linked", to: "ext")
+        try link("ext/sub/link.md", to: "elsewhere/real.md")
+        let vault = base.appendingPathComponent("vault")
+
+        // A symlink to a vault folder loads that folder's notes, keyed in the vault.
+        let t = try ContextStore.load(folder: base.appendingPathComponent("techlink"), vaultRoot: vault, capBytes: 10_000)
+        expectEqual(t.folder, "Tech")
+        expectEqual(t.insideVault, true)
+        expectEqual(t.notes.map(\.path), ["Tech/k.md"], "symlinked folder inside the vault")
+        expectEqual(t.promptFromFolder, "Tech prompt")
+
+        // A symlink in the vault to a folder outside it: outside rules, notes loaded.
+        let linked = vault.appendingPathComponent("Linked")
+        let o = try ContextStore.load(folder: linked, vaultRoot: vault, capBytes: 10_000)
+        expectEqual(o.insideVault, false)
+        expectEqual(o.notes.map(\.path), ["Linked/n.md", "Linked/sub/link.md"],
+                    "symlinked folder outside the vault; a symlinked file keeps its own path")
+        expectEqual(o.notes.map(\.text), ["outside note", "linked file"])
+        expectEqual(o.promptFromFolder, "Ext prompt")
+
+        // The real outside folder: a symlinked file is keyed by where it sits, not its target.
+        let e = try ContextStore.load(folder: base.appendingPathComponent("ext"), vaultRoot: vault, capBytes: 10_000)
+        expectEqual(e.notes.map(\.path), ["ext/n.md", "ext/sub/link.md"])
     }
 }

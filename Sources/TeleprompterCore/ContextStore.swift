@@ -58,9 +58,9 @@ public enum ContextStore {
     }
 
     /// The folder for a `RecentContext.folder` string: absolute when it starts
-    /// with "/" or "~/", else relative to the vault (nil without a vault).
+    /// with "/", "~/" or is "~", else relative to the vault (nil without a vault).
     public static func folderURL(_ stored: String, vaultPath: String?) -> URL? {
-        if stored.hasPrefix("/") || stored.hasPrefix("~/") {
+        if stored == "~" || stored.hasPrefix("/") || stored.hasPrefix("~/") {
             return URL(fileURLWithPath: TeleprompterConfig.expand(stored), isDirectory: true)
         }
         guard let vaultPath else { return nil }
@@ -86,20 +86,29 @@ public enum ContextStore {
     /// returned separately.
     public static func load(folder: URL, vaultRoot: URL?, capBytes: Int) throws -> ContextBundle {
         let fm = FileManager.default
+        // The enumerator does not follow a symlink at the folder itself.
+        let resolved = folder.resolvingSymlinksInPath()
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue,
-              let e = fm.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey],
+        guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir), isDir.boolValue,
+              let e = fm.enumerator(at: resolved, includingPropertiesForKeys: [.isDirectoryKey],
                                     options: [.skipsHiddenFiles]) else {
             throw CocoaError(.fileReadNoSuchFile)
         }
         let folderInVault = vaultRoot.flatMap { relative(folder, to: $0) }
         let inside = folderInVault != nil
         let name = folder.standardizedFileURL.lastPathComponent
-        func key(_ url: URL) -> String {
-            if inside, let vaultRoot, let r = relative(url, to: vaultRoot) { return r }
-            return name + "/" + (relative(url, to: folder) ?? url.lastPathComponent)
+        // Keys come from the enumerated (unresolved) path, so a symlinked file
+        // is keyed by where it sits, not by its target.
+        let rootPath = resolved.standardizedFileURL.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        func inFolder(_ url: URL) -> String? {
+            let p = url.standardizedFileURL.path
+            return p.hasPrefix(rootPrefix) ? String(p.dropFirst(rootPrefix.count)) : nil
         }
-        let folderPath = canonical(folder)
+        func key(_ rel: String) -> String {
+            if let folderInVault { return folderInVault.isEmpty ? rel : folderInVault + "/" + rel }
+            return name + "/" + rel
+        }
         var files: [(key: String, url: URL)] = []
         var prompt: String?
         for case let url as URL in e {
@@ -108,13 +117,14 @@ public enum ContextStore {
                 continue
             }
             let ext = url.pathExtension.lowercased()
-            guard inside ? ext == "md" : outsideExtensions.contains(ext) else { continue }
-            if url.lastPathComponent == promptFile, canonical(url.deletingLastPathComponent()) == folderPath {
+            guard inside ? ext == "md" : outsideExtensions.contains(ext),
+                  let rel = inFolder(url) else { continue }
+            if rel == promptFile {
                 prompt = (try? String(contentsOf: url, encoding: .utf8))?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 continue
             }
-            files.append((key(url), url))
+            files.append((key(rel), url))
         }
         files.sort { $0.key < $1.key }
 
