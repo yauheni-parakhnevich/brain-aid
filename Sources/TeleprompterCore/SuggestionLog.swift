@@ -40,6 +40,8 @@ public enum SuggestionLog {
 
     /// Writes the header to a temp file and links it into place; link()
     /// fails with EEXIST if the log already exists, leaving it untouched.
+    /// On a volume without hard links, falls back to O_CREAT|O_EXCL (only
+    /// one creator wins; an appender may then land just before the header).
     private static func createWithHeader(_ path: String, in folder: String) {
         guard access(path, F_OK) != 0 else { return }
         let tmp = URL(fileURLWithPath: folder).appendingPathComponent(".\(fileName).\(UUID().uuidString)").path
@@ -47,7 +49,13 @@ public enum SuggestionLog {
         guard fd >= 0 else { return }
         let ok = UnixSocket.writeAll(fd, Data(header.utf8))
         close(fd)
-        if ok { _ = link(tmp, path) }
+        let linked = ok && link(tmp, path) == 0
+        let linkErr = errno
         unlink(tmp)
+        guard ok, !linked, linkErr != EEXIST else { return }
+        let direct = open(path, O_WRONLY | O_CREAT | O_EXCL | O_APPEND | O_CLOEXEC, 0o644)
+        guard direct >= 0 else { return }
+        _ = UnixSocket.writeAll(direct, Data(header.utf8))
+        close(direct)
     }
 }
