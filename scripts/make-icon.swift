@@ -1,5 +1,5 @@
 // Draws the app icon: `swift scripts/make-icon.swift <out.png> [size]`.
-// A dark rounded square with teleprompter lines fading in and out, an amber
+// A dark rounded square with script lines fading in and out, an amber
 // reading band across the middle, and a sparkle for the suggestions.
 import AppKit
 

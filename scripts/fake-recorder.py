@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Serve a finished hearingaid recording over an audio.sock-compatible socket,
-at real-time pace, so teleprompter can be developed without a live call.
+at real-time pace, so brain-aid can be developed without a live call.
 
 Usage: scripts/fake-recorder.py <recording-folder> [--dir DIR] [--seconds N]
-  DIR defaults to /tmp/fake-hearingaid; point teleprompter's
+  DIR defaults to /tmp/fake-hearingaid; point brain-aid's
   "recorderSupportDir" at it.
 """
 import argparse, datetime, json, os, socket, struct, subprocess, threading, time
