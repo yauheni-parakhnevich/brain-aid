@@ -54,5 +54,25 @@ func suggestionPromptTests() {
         let garbage = SuggestionParser.parse("I could not find anything useful.", allowedNotes: [])
         expectEqual(garbage.answers, ["I could not find anything useful."], "raw text shown in Answers")
         expectEqual(garbage.raw, "I could not find anything useful.")
+
+        // A brace in the prose before the JSON doesn't hide the JSON.
+        let prose = SuggestionParser.parse("Sure {see below}:\n{\"answers\":[\"A\"],\"questions\":[],\"facts\":[]}",
+                                           allowedNotes: [])
+        expectEqual(prose.raw, nil, "JSON found after a non-JSON {…}")
+        expectEqual(prose.answers, ["A"])
+        let unbalanced = SuggestionParser.parse("Note { unclosed\n{\"answers\":[\"B\"]}", allowedNotes: [])
+        expectEqual(unbalanced.answers, ["B"], "an unbalanced { is skipped")
+
+        // Items as objects under another key; empty items dropped everywhere.
+        let shapes = SuggestionParser.parse(#"""
+        {"answers":[{"answer":"A1"},{"text":" "},{"z":"Z","b":"B"}],
+         "questions":[{"question":"Q1"},""],
+         "facts":[{"text":"  ","note":null},{"fact":"F1","note":"Tech/kafka.md"},"  ",
+                  {"note":"Tech/kafka.md"},{"text":" F2 "}]}
+        """#, allowedNotes: allowed)
+        expectEqual(shapes.answers, ["A1", "B"], "\"text\", else the first string value by key")
+        expectEqual(shapes.questions, ["Q1"])
+        expectEqual(shapes.facts, [Fact(text: "F1", note: "Tech/kafka.md"), Fact(text: "F2", note: nil)],
+                    "empty facts dropped; note is never the text")
     }
 }

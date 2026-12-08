@@ -19,19 +19,26 @@ public struct Suggestion: Equatable, Sendable {
 
 public enum SuggestionParser {
     public static func parse(_ output: String, allowedNotes: Set<String>) -> Suggestion {
-        guard let json = firstJSONObject(output),
-              let obj = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+        guard let obj = firstJSONObject(output) else {
             let raw = output.trimmingCharacters(in: .whitespacesAndNewlines)
             return Suggestion(answers: raw.isEmpty ? [] : [String(raw.prefix(600))], questions: [], facts: [], raw: raw)
         }
+        func trimmed(_ s: String?) -> String? {
+            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+            return t
+        }
+        /// A string item, or an object's "text", else its first string value
+        /// by key (models sometimes use {"answer": …}). Never `excluding`.
+        func text(_ item: Any, excluding: Set<String> = []) -> String? {
+            if let s = item as? String { return trimmed(s) }
+            guard let d = item as? [String: Any] else { return nil }
+            if let t = trimmed(d["text"] as? String) { return t }
+            return d.keys.sorted().lazy
+                .filter { $0 != "text" && !excluding.contains($0) }
+                .compactMap { trimmed(d[$0] as? String) }.first
+        }
         func items(_ key: String) -> [String] {
-            (obj[key] as? [Any] ?? []).compactMap { item -> String? in
-                if let s = item as? String { return s }
-                return (item as? [String: Any])?["text"] as? String
-            }
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .prefix(3).map { $0 }
+            Array((obj[key] as? [Any] ?? []).compactMap { text($0) }.prefix(3))
         }
         func link(_ note: String?) -> String? {
             guard let n = note?.trimmingCharacters(in: .whitespaces), !n.isEmpty else { return nil }
@@ -40,17 +47,28 @@ public enum SuggestionParser {
             return nil
         }
         let facts = (obj["facts"] as? [Any] ?? []).compactMap { item -> Fact? in
-            if let s = item as? String { return Fact(text: s, note: nil) }
-            guard let d = item as? [String: Any], let t = d["text"] as? String else { return nil }
-            return Fact(text: t, note: link(d["note"] as? String))
+            guard let t = text(item, excluding: ["note"]) else { return nil }
+            return Fact(text: t, note: link((item as? [String: Any])?["note"] as? String))
         }
         return Suggestion(answers: items("answers"), questions: items("questions"), facts: Array(facts.prefix(3)))
     }
 
-    /// The first balanced `{…}`, ignoring braces inside JSON strings.
-    static func firstJSONObject(_ s: String) -> String? {
+    /// The first balanced `{…}` (ignoring braces inside JSON strings) that
+    /// parses as a JSON object; prose like "Sure {see below}:" is skipped.
+    static func firstJSONObject(_ s: String) -> [String: Any]? {
         let chars = Array(s)
-        guard let start = chars.firstIndex(of: "{") else { return nil }
+        var from = 0
+        while let start = chars[from...].firstIndex(of: "{") {
+            if let end = balancedEnd(chars, from: start),
+               let obj = try? JSONSerialization.jsonObject(with: Data(String(chars[start...end]).utf8)) as? [String: Any] {
+                return obj
+            }
+            from = start + 1
+        }
+        return nil
+    }
+
+    private static func balancedEnd(_ chars: [Character], from start: Int) -> Int? {
         var depth = 0, inString = false, escaped = false
         for i in start..<chars.count {
             let c = chars[i]
@@ -63,7 +81,7 @@ public enum SuggestionParser {
             case "{": depth += 1
             case "}":
                 depth -= 1
-                if depth == 0 { return String(chars[start...i]) }
+                if depth == 0 { return i }
             default: break
             }
         }
