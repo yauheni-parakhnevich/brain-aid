@@ -12,6 +12,11 @@
 
 **Depends on:** the recorder plan `../recorder/docs/superpowers/plans/2026-12-08-live-audio-stream.md`. Tasks 1–11 here do not need it: they run against `scripts/fake-recorder.py`. Task 12 needs it.
 
+**Execution notes:**
+- Plan code has not been compiled. Fix compile errors freely. When a *test* fails, check the expectation's arithmetic before changing the implementation.
+- Fixture times are binary-exact (0.5, 1.5, …) on purpose: `5.0 + 1.44 != 6.44` in Swift.
+- **Never** run `hearingaid start`/`stop`/`install` while `hearingaid status` says `recording` — a real call may be in progress. Stop and ask the user.
+
 **Known facts from the spike (do not re-derive):**
 - `wlk --backend mlx-whisper --model <m> --language en --pcm-input --host 127.0.0.1 --port <p>` starts the server directly (no subcommand). It is ready when `GET /` returns 200.
 - The first message on `/asr` is `{"type":"config","useAudioWorklet":true,...}`. Updates have no `type`: `{"status":"active_transcription","lines":[{"speaker":1,"text":" Um,","start":"0:00:00.86","end":"0:00:01.44"}],"buffer_transcription":"",...}`. The full `lines` list is resent every time, and text grows in place inside the last line. `speaker == -2` with empty text marks silence. An empty binary frame ends the stream, after which the server sends `{"type":"ready_to_stop"}`.
@@ -538,24 +543,32 @@ func trackTranscriptTests() {
         t.beginSession(anchor: 5)
 
         // Text grows in place inside one line → deltas are the appended suffixes.
-        var d = t.apply([WLKLine(speaker: 1, text: " Um,", start: 0.86, end: 1.44)])
-        expectEqual(d, [TextDelta(track: .others, text: "Um,", at: 6.44)])
-        d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.86, end: 3.0)])
+        var d = t.apply([WLKLine(speaker: 1, text: " Um,", start: 0.5, end: 1.5)])
+        expectEqual(d, [TextDelta(track: .others, text: "Um,", at: 6.5)])
+        d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.5, end: 3.0)])
         expectEqual(d.map(\.text), [" can you hear me?"])
-        expectEqual(t.utterances, [Utterance(track: .others, start: 5.86, end: 8.0, text: "Um, can you hear me?")])
+        let u = t.utterances
+        expectEqual(u.map(\.text), ["Um, can you hear me?"])
+        expectEqual(u.first?.start, 5.5)
+        expectEqual(u.first?.end, 8.0)
+        // Marks record when each appended piece began: the previous update's end.
+        expectEqual(u.first?.marks, [TextMark(offset: 0, time: 5.5), TextMark(offset: 3, time: 6.5)])
 
         // Silence entries are ignored; a new line after silence yields its own delta.
-        d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.86, end: 3.0),
+        d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.5, end: 3.0),
                      WLKLine(speaker: -2, text: "", start: 3.0, end: 40),
                      WLKLine(speaker: 1, text: " Next.", start: 40, end: 41)])
         expectEqual(d, [TextDelta(track: .others, text: "Next.", at: 46)])
         expectEqual(t.utterances.count, 2)
+        expectEqual(t.utterances.first?.marks.count, 2, "unchanged line keeps its marks")
 
-        // A revision (not a prefix extension) updates text but emits no delta.
-        d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.86, end: 3.0),
+        // A revision (not a prefix extension) updates text but emits no delta;
+        // marks past the common prefix are dropped.
+        d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.5, end: 3.0),
                      WLKLine(speaker: 1, text: " Next one.", start: 40, end: 41.5)])
         expectEqual(d, [])
         expectEqual(t.utterances.last?.text, "Next one.")
+        expectEqual(t.utterances.last?.marks, [TextMark(offset: 0, time: 45)])
 
         // A new session (reconnect) starts at 0:00 — earlier text is archived, not lost.
         t.beginSession(anchor: 100)
@@ -576,14 +589,31 @@ Register `trackTranscriptTests()`.
 ```swift
 import Foundation
 
+/// Character `offset` in an utterance's text began at recording time `time`.
+public struct TextMark: Equatable, Sendable {
+    public var offset: Int
+    public var time: Double
+    public init(offset: Int, time: Double) { self.offset = offset; self.time = time }
+}
+
 /// A committed stretch of speech, in seconds from the recording's start.
+/// `marks` remember when each appended piece of text arrived, so sentence
+/// times stay fixed as a WLK line keeps growing (re-interpolating over the
+/// line's moving end would make turn order flicker).
 public struct Utterance: Equatable, Sendable {
     public var track: LiveTrack
     public var start: Double
     public var end: Double
     public var text: String
-    public init(track: LiveTrack, start: Double, end: Double, text: String) {
+    public var marks: [TextMark]
+    public init(track: LiveTrack, start: Double, end: Double, text: String, marks: [TextMark] = []) {
         self.track = track; self.start = start; self.end = end; self.text = text
+        self.marks = marks.isEmpty ? [TextMark(offset: 0, time: start)] : marks
+    }
+
+    /// Time at which the character at `offset` was spoken (best estimate).
+    public func time(at offset: Int) -> Double {
+        marks.last { $0.offset <= offset }?.time ?? start
     }
 }
 
@@ -630,15 +660,29 @@ public struct TrackTranscript: Sendable {
                 Utterance(track: track, start: anchor + line.start, end: anchor + line.end, text: text)
             }
         var deltas: [TextDelta] = []
-        for (i, u) in next.enumerated() {
-            let old = i < current.count ? current[i].text : ""
-            guard u.text.hasPrefix(old) else { continue }       // revised, not extended
-            let suffix = String(u.text.dropFirst(old.count))
-            if !suffix.trimmingCharacters(in: .whitespaces).isEmpty {
-                deltas.append(TextDelta(track: track, text: suffix, at: u.end))
+        var updated: [Utterance] = []
+        for (i, var u) in next.enumerated() {
+            guard i < current.count else {                       // brand-new line
+                deltas.append(TextDelta(track: track, text: u.text, at: u.end))
+                updated.append(u)
+                continue
             }
+            let old = current[i]
+            if u.text.hasPrefix(old.text) {
+                let suffix = String(u.text.dropFirst(old.text.count))
+                u.marks = old.marks
+                if !suffix.trimmingCharacters(in: .whitespaces).isEmpty {
+                    u.marks.append(TextMark(offset: old.text.count, time: old.end))
+                    deltas.append(TextDelta(track: track, text: suffix, at: u.end))
+                }
+            } else {                                             // revised, not extended
+                let common = zip(u.text, old.text).prefix { $0 == $1 }.count
+                let kept = old.marks.filter { $0.offset < common }
+                u.marks = kept.isEmpty ? [TextMark(offset: 0, time: u.start)] : kept
+            }
+            updated.append(u)
         }
-        current = next
+        current = updated
         return deltas
     }
 
@@ -658,7 +702,7 @@ public struct TrackTranscript: Sendable {
 - Create: `Sources/TeleprompterCore/Timeline.swift`
 - Test: `Sources/TeleprompterTests/TimelineTests.swift`, `main.swift`
 
-WLK lines are paragraphs that can span 40 s, so sorting by line start would put a whole `Others` paragraph before `You` speech that happened inside it. The timeline splits paragraphs into sentences, estimates each sentence's time linearly by character position within the line's `[start, end]`, sorts, then merges consecutive same-track sentences into turns.
+WLK lines are paragraphs that can span 40 s, so sorting by line start would put a whole `Others` paragraph before `You` speech that happened inside it. The timeline splits paragraphs into sentences, takes each sentence's time from the utterance's `marks` (when that text arrived, recorded by `TrackTranscript`), sorts, then merges consecutive same-track sentences into turns. Times never move as a line grows, so turn order and ids stay stable.
 
 - [ ] **Step 1: Failing test**
 
@@ -672,10 +716,11 @@ func timelineTests() {
                     ["Hi there.", "How are you?", "Fine!", "ok"])
         expectEqual(Timeline.sentences("v1.2 is out."), ["v1.2 is out."], "no split inside a token")
 
-        // Others speaks 0–20 s in one paragraph; You answers at 5 s. The 2nd
-        // sentence starts at char 20 of 56 → 20 × 20/56 ≈ 7.1 s, after You.
+        // Others speaks 0–20 s in one paragraph; the second sentence arrived at
+        // 7 s (mark at its offset, 21). You answers at 5 s, in between.
         let others = Utterance(track: .others, start: 0, end: 20,
-                               text: "First question here? Then a long explanation follows now.")
+                               text: "First question here? Then a long explanation follows now.",
+                               marks: [TextMark(offset: 0, time: 0), TextMark(offset: 21, time: 7)])
         let you = Utterance(track: .you, start: 5, end: 6, text: "Yes.")
         let turns = Timeline.turns([others, you])
         expectEqual(turns.map(\.track), [.others, .you, .others])
@@ -687,6 +732,20 @@ func timelineTests() {
         expectEqual(merged.count, 1)
         expectEqual(merged.first?.text, "One. Two.")
         expectEqual(merged.first?.id, "you-0.000")
+
+        // Stability: as a line grows, earlier sentences keep their time and order.
+        var tt = TrackTranscript(track: .others)
+        tt.beginSession(anchor: 0)
+        _ = tt.apply([WLKLine(speaker: 1, text: " Is it done?", start: 0.5, end: 2)])
+        // You speaks at 1.5 s: after the first sentence (0.5 s), before the appended one (2 s).
+        let youLine = Utterance(track: .you, start: 1.5, end: 1.75, text: "Almost.")
+        let before = Timeline.turns(tt.utterances + [youLine])
+        _ = tt.apply([WLKLine(speaker: 1, text: " Is it done? Then ship it now please.", start: 0.5, end: 30)])
+        let after = Timeline.turns(tt.utterances + [youLine])
+        expectEqual(before.map(\.text), ["Is it done?", "Almost."])
+        expectEqual(after.map(\.text), ["Is it done?", "Almost.", "Then ship it now please."])
+        expectEqual(after.first?.time, before.first?.time, "first sentence time is stable")
+        expectEqual(after.last?.time, 2, "appended sentence starts at the previous end")
     }
 }
 ```
@@ -735,13 +794,14 @@ public enum Timeline {
     public static func turns(_ utterances: [Utterance]) -> [TimelineEntry] {
         var pieces: [TimelineEntry] = []
         for u in utterances {
-            let parts = sentences(u.text)
-            let total = max(1, parts.reduce(0) { $0 + $1.count })
-            var offset = 0
-            for p in parts {
-                let t = u.start + (u.end - u.start) * Double(offset) / Double(total)
-                pieces.append(TimelineEntry(track: u.track, time: t, text: p))
-                offset += p.count
+            let chars = Array(u.text)
+            var cursor = 0
+            for p in sentences(u.text) {
+                // Find where this sentence starts in the text (sentences are trimmed).
+                let first = p.first!
+                while cursor < chars.count && chars[cursor] != first { cursor += 1 }
+                pieces.append(TimelineEntry(track: u.track, time: u.time(at: cursor), text: p))
+                cursor += p.count
             }
         }
         // Stable sort: ties keep insertion order.
@@ -793,15 +853,15 @@ public final class WLKSession: TranscriptionSession, @unchecked Sendable {
     public let messages: AsyncStream<WLKMessage>
 
     public init(port: Int) {
-        task = URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/asr")!)
+        let ws = URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/asr")!)
         let (stream, cont) = AsyncStream.makeStream(of: WLKMessage.self)
+        task = ws
         messages = stream
-        task.resume()
-        let task = self.task
+        ws.resume()
         Task {
             while true {
                 do {
-                    switch try await task.receive() {
+                    switch try await ws.receive() {
                     case .string(let s): cont.yield(WLKMessage.parse(Data(s.utf8)))
                     case .data(let d): cont.yield(WLKMessage.parse(d))
                     @unknown default: break
@@ -902,6 +962,16 @@ func liveTranscriberTests() async {
         // s2 got one 16000 chunk; 4000 + 100 bytes were pending → flushed.
         expectEqual(s2.sent.count, 20_100, "tail flushed on stop")
 
+        // A server without --pcm-input is reported, not silently used.
+        let problems = Collector<String>()
+        let lt2 = LiveTranscriber(makeSession: { _ in let s = FakeSession(); sessions.add((.you, s)); return s },
+                                  clock: { clock.now }, onUtterances: { _ in }, onDelta: { _ in },
+                                  onProblem: { problems.add($0) })
+        await lt2.handle(.event(started))
+        await lt2.handle(.audio(.you, Data(repeating: 0, count: 16_000)))
+        sessions.items.last?.1.cont.yield(.config(pcmInput: false))
+        expect(await waitUntil { problems.items.count == 1 }, "non-PCM server reported")
+
         // A new recording clears the transcript.
         await lt.handle(.event(started))
         expect(await waitUntil { updates.items.last?.isEmpty == true }, "reset on started")
@@ -931,6 +1001,7 @@ public actor LiveTranscriber {
     private let clock: @Sendable () -> Date
     private let onUtterances: @Sendable ([Utterance]) -> Void
     private let onDelta: @Sendable (TextDelta) -> Void
+    private let onProblem: @Sendable (String) -> Void
 
     private var startedAt: Date?
     private var transcripts: [LiveTrack: TrackTranscript] = [:]
@@ -940,11 +1011,13 @@ public actor LiveTranscriber {
     public init(makeSession: @escaping SessionFactory,
                 clock: @escaping @Sendable () -> Date = { Date() },
                 onUtterances: @escaping @Sendable ([Utterance]) -> Void,
-                onDelta: @escaping @Sendable (TextDelta) -> Void) {
+                onDelta: @escaping @Sendable (TextDelta) -> Void,
+                onProblem: @escaping @Sendable (String) -> Void = { _ in }) {
         self.makeSession = makeSession
         self.clock = clock
         self.onUtterances = onUtterances
         self.onDelta = onDelta
+        self.onProblem = onProblem
     }
 
     public func handle(_ item: LiveFrameDecoder.Item) async {
@@ -1008,6 +1081,13 @@ public actor LiveTranscriber {
             publish()
         case .readyToStop:
             s.cancel()
+        case .config(let pcmInput) where !pcmInput:
+            // Something on the port that wasn't started with --pcm-input would
+            // try to ffmpeg-decode raw PCM and produce nothing.
+            onProblem("WhisperLiveKit on this port was not started with --pcm-input — stop it and let Teleprompter launch its own")
+            s.cancel()
+        case .error(let why):
+            onProblem("WhisperLiveKit: \(why)")
         default:
             break
         }
@@ -1153,16 +1233,25 @@ public final class WLKService: @unchecked Sendable {
         Task { await waitForReady() }
     }
 
+    /// Polls for as long as the process lives: the first launch of a model
+    /// downloads it, which can take minutes. If it dies, `exited()` takes over.
     private func waitForReady() async {
-        for _ in 0..<180 {                      // model download on first run can be slow
+        var waited = 0
+        while isAlive {
             if await isReady() {
                 lock.lock(); failures = 0; lock.unlock()
                 onState(.ready)
                 return
             }
+            waited += 1
+            if waited == 60 { onState(.starting) }   // still loading (e.g. model download)
             try? await Task.sleep(nanoseconds: 1_000_000_000)
         }
-        onState(.failed("wlk did not become ready — see \(Self.logURL.path)"))
+    }
+
+    private var isAlive: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return process?.isRunning == true && !stopping
     }
 
     private func exited() {
@@ -1526,15 +1615,31 @@ func integrationTests() async {
         let sub = AudioSubscriber(socketPath: "/tmp/fake-hearingaid/audio.sock")
         sub.start()
         defer { sub.stop() }
-        let deadline = Date().addingTimeInterval(25)
+        let seconds = Double(ProcessInfo.processInfo.environment["TELEPROMPTER_INTEGRATION_SECONDS"] ?? "25") ?? 25
+        let t0 = Date()
+        let deadline = t0.addingTimeInterval(seconds)
         for await e in sub.events {
             if case .item(let item) = e { await lt.handle(item) }
             if Date() > deadline { break }
         }
-        let last = updates.items.last ?? []
+        let history = updates.items
+        let last = history.last ?? []
         print("integration: \(last.count) utterances; tracks \(Set(last.map(\.track)))")
         last.prefix(4).forEach { print("  [\(Int($0.start))s \($0.track)] \($0.text.prefix(80))") }
         expect(!last.isEmpty, "WLK produced text from the fake recorder")
+
+        // Text must never vanish: total committed characters per update never shrink
+        // by more than a revision's worth. Catches WLK pruning/re-splitting `lines`,
+        // which TrackTranscript (index-matched) would otherwise lose silently.
+        let totals = history.map { $0.reduce(0) { $0 + $1.text.count } }
+        let worstDrop = zip(totals, totals.dropFirst()).map { $0 - $1 }.max() ?? 0
+        print("integration: largest drop in committed chars between updates: \(worstDrop)")
+        expect(worstDrop < 40, "committed text never shrinks materially — drop \(worstDrop)")
+
+        // Lag: last committed line end vs wall-clock audio position.
+        let audioPos = Date().timeIntervalSince(t0) - 1      // fake recorder starts ~1 s after connect
+        let lastEnd = last.map(\.end).max() ?? 0
+        print("integration: audio at \(Int(audioPos))s, transcript at \(Int(lastEnd))s, lag \(Int(audioPos - lastEnd))s")
     }
 }
 ```
@@ -1547,10 +1652,16 @@ Add `await integrationTests()` to `main.swift` before `finishTests()`.
 wlk --backend mlx-whisper --model small.en --language en --pcm-input --host 127.0.0.1 --port 8765 > /tmp/wlk.log 2>&1 &
 scripts/fake-recorder.py ~/Recordings/2026-12-04_13-31-30 --seconds 30 &
 TELEPROMPTER_INTEGRATION=1 swift run TeleprompterTests
+kill %2
+# Long run: 10+ minutes on both tracks, checks text never vanishes and lag stays low.
+scripts/fake-recorder.py ~/Recordings/2026-12-04_13-31-30 --seconds 660 &
+TELEPROMPTER_INTEGRATION=1 TELEPROMPTER_INTEGRATION_SECONDS=630 swift run TeleprompterTests
 kill %1 %2
 ```
 
-Expected: utterances printed for both `you` and `others`, with start times growing; all checks pass. Note the `small.en` text quality against the spike's `base.en` output and record it in the commit message.
+The first `small.en` launch downloads the model. Wait for `Application startup complete` in `/tmp/wlk.log` before starting the fake recorder.
+
+Expected: utterances printed for both `you` and `others`, with start times growing; all checks pass; lag ≤ 3 s on the long run. If the "never shrinks" check fails, WLK prunes or re-splits `lines` in long sessions. Stop and report: `TrackTranscript.apply` matches lines by index and must change (match by start time, or switch to `?mode=diff`). Record `small.en` quality vs the spike's `base.en` and the measured lag in the commit message.
 
 - [ ] **Step 3: Commit** `git add Sources && git commit -m "test: opt-in integration run against real WLK"`
 
@@ -1604,7 +1715,10 @@ final class AppModel: ObservableObject {
                 let turns = Timeline.turns(utterances)
                 Task { @MainActor [weak self] in self?.turns = turns }
             },
-            onDelta: { _ in })        // stage 3: suggestion trigger
+            onDelta: { _ in },        // stage 3: suggestion trigger
+            onProblem: { problem in
+                Task { @MainActor [weak self] in self?.lastError = problem }
+            })
         self.transcriber = transcriber
 
         let subscriber = AudioSubscriber(socketPath: config.audioSocketPath)
@@ -1750,7 +1864,7 @@ struct ContentView: View {
 }
 ```
 
-Note: the spec says "auto-scrolls unless the user has scrolled up". SwiftUI on macOS 14 has no reliable scroll-position read, so this uses an explicit **Follow** toggle. Update the spec's UI section to match in the same commit.
+Note: the spec says "auto-scrolls unless the user has scrolled up" and "NSPanel-backed". SwiftUI on macOS 14 has no reliable scroll-position read, so this uses an explicit **Follow** toggle. The window is a regular `NSWindow` made floating by `FloatingWindow` (Step 3). Update the spec's UI section to match in the same commit.
 
 - [ ] **Step 3: App entry.** Replace `Sources/Teleprompter/TeleprompterApp.swift`:
 
@@ -1770,6 +1884,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Reaches the hosting NSWindow once the view is in it, to make it float
+/// above the call app — including a full-screen call (`fullScreenAuxiliary`)
+/// and on every Space. `.onAppear` + `NSApp.windows` is unreliable because the
+/// window may not exist yet.
+struct FloatingWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        DispatchQueue.main.async {
+            guard let w = v.window else { return }
+            w.level = .floating
+            w.collectionBehavior.formUnion([.canJoinAllSpaces, .fullScreenAuxiliary])
+            w.hidesOnDeactivate = false
+        }
+        return v
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+}
+
 @main
 struct TeleprompterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
@@ -1778,11 +1910,10 @@ struct TeleprompterApp: App {
     var body: some Scene {
         WindowGroup("Teleprompter") {
             ContentView(model: model)
+                .background(FloatingWindow())
                 .onAppear {
                     delegate.model = model
                     model.start()
-                    // Float above the call window.
-                    NSApp.windows.forEach { $0.level = .floating }
                 }
         }
     }
@@ -1817,7 +1948,7 @@ scripts/fake-recorder.py ~/Recordings/2026-12-04_13-31-30 --seconds 120 &
 scripts/make-app.sh && open dist/Teleprompter.app
 ```
 
-Expected: the window floats above others. The WLK dot goes yellow, then green (the app launches `wlk` itself if nothing is on port 8765). The status shows "recording". You/Others turns appear within ~1 s of the audio position and interleave. Kill the fake recorder → the status shows "hearingaid not running"; restart it → transcription resumes from a fresh start. Quit the app → `pgrep -f "wlk --backend"` returns nothing.
+Expected: the window floats above others, including over a full-screen app (put any app full screen and check that the window is still visible on that Space). The WLK dot goes yellow, then green (the app launches `wlk` itself if nothing is on port 8765). The status shows "recording". You/Others turns appear within ~1 s of the audio position and interleave. Kill the fake recorder → the status shows "hearingaid not running"; restart it → transcription resumes from a fresh start. Quit the app → `pgrep -f "wlk --backend"` returns nothing.
 
 - [ ] **Step 6: Commit**
 
@@ -1832,6 +1963,7 @@ git commit -m "feat: floating SwiftUI live transcript window"
 
 Needs the recorder plan completed and the daemon reinstalled.
 
+- [ ] **Step 0:** Run `hearingaid status`. If it says `recording`, a real call may be in progress: stop here and ask the user when it is safe.
 - [ ] **Step 1:** Remove the `recorderSupportDir` override: `rm ~/Library/Application\ Support/teleprompter/config.json`.
 - [ ] **Step 2:** `open dist/Teleprompter.app`. Expected status: "idle".
 - [ ] **Step 3:** Press **Start**, play a video with speech, and speak into the mic for 60 s. Expected: You and Others turns appear live. Status "recording".
