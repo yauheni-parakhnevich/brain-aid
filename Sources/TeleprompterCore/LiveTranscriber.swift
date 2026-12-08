@@ -2,12 +2,19 @@ import Foundation
 
 /// Turns hearingaid's live stream into transcript updates. One WLK session
 /// per track, opened lazily on that track's first audio and reopened after a
-/// drop. Each session is anchored at (now − recording start) when it opens.
+/// drop. Each session is anchored at (now − recording start − buffered
+/// audio) when it opens.
 public actor LiveTranscriber {
     public typealias SessionFactory = @Sendable (LiveTrack) -> TranscriptionSession
 
     /// 0.5 s of 16 kHz s16 mono.
     public static let chunkBytes = 16_000
+    /// Bytes per second of 16 kHz s16 mono.
+    public static let bytesPerSecond = 32_000.0
+    /// Audio kept while no session can be opened (backoff): 10 s.
+    public static let maxPendingBytes = 320_000
+    /// Wait after a session fails or drops before opening another.
+    public static let retryDelay: TimeInterval = 2
 
     private let makeSession: SessionFactory
     private let clock: @Sendable () -> Date
@@ -19,6 +26,15 @@ public actor LiveTranscriber {
     private var transcripts: [LiveTrack: TrackTranscript] = [:]
     private var sessions: [LiveTrack: TranscriptionSession] = [:]
     private var pending: [LiveTrack: Data] = [:]
+    /// Folder + startedAt of the current recording. hearingaid replays
+    /// `started` to every new subscriber, so a matching one is a reconnect.
+    private var recordingID: String?
+    /// Tracks whose server reported no --pcm-input: audio is dropped.
+    private var nonPCM: Set<LiveTrack> = []
+    private var retryAfter: [LiveTrack: Date] = [:]
+    /// Sessions we asked to end (finish/readyToStop): no backoff when they close.
+    private var finishing: Set<ObjectIdentifier> = []
+    private var reported: Set<String> = []
 
     public init(makeSession: @escaping SessionFactory,
                 clock: @escaping @Sendable () -> Date = { Date() },
@@ -36,9 +52,14 @@ public actor LiveTranscriber {
         switch item {
         case .event(let e) where e.event == "started":
             closeAll()
-            startedAt = e.startedDate ?? clock()
-            transcripts = [:]
             pending = [:]
+            startedAt = e.startedDate ?? clock()
+            let id = "\(e.folder ?? "")|\(e.startedAt ?? "")"
+            if id != recordingID {
+                recordingID = id
+                transcripts = [:]
+                resetBackoff()
+            }
             publish()
         case .event(let e) where e.event == "stopped":
             await finishAll()
@@ -47,37 +68,60 @@ public actor LiveTranscriber {
             break
         case .audio(let track, let pcm):
             guard startedAt != nil else { return }      // audio without a recording: ignore
-            pending[track, default: Data()].append(pcm)
+            guard !nonPCM.contains(track) else { return }
+            var buf = pending[track, default: Data()]
+            buf.append(pcm)
+            if buf.count > Self.maxPendingBytes { buf = Data(buf.suffix(Self.maxPendingBytes)) }
+            pending[track] = buf
             await sendChunks(track)
         }
     }
 
     /// The subscriber lost hearingaid: sessions can't continue meaningfully.
+    /// The transcript stays; a replayed `started` for the same recording resumes it.
     public func disconnected() {
         closeAll()
+        pending = [:]
         startedAt = nil
     }
 
+    /// Clears the non-PCM latch, reconnect backoff and reported problems
+    /// (e.g. when WLK has just become ready).
+    public func resetBackoff() {
+        nonPCM = []
+        retryAfter = [:]
+        reported = []
+    }
+
     private func sendChunks(_ track: LiveTrack) async {
-        while let buf = pending[track], buf.count >= Self.chunkBytes {
-            let session = sessionFor(track)
+        while startedAt != nil, !nonPCM.contains(track),
+              let buf = pending[track], buf.count >= Self.chunkBytes,
+              let session = sessionFor(track) {
             let chunk = Data(buf.prefix(Self.chunkBytes))
             pending[track] = Data(buf.dropFirst(Self.chunkBytes))
-            do { try await session.send(chunk) } catch { sessionEnded(track, session) }
+            do { try await session.send(chunk) } catch {
+                session.cancel()
+                sessionEnded(track, session, unexpected: true)
+            }
         }
     }
 
-    private func sessionFor(_ track: LiveTrack) -> TranscriptionSession {
+    /// The open session, or a new one; nil while backing off.
+    private func sessionFor(_ track: LiveTrack) -> TranscriptionSession? {
         if let s = sessions[track] { return s }
+        if let after = retryAfter[track], clock() < after { return nil }
+        retryAfter[track] = nil
         let s = makeSession(track)
         sessions[track] = s
-        let anchor = startedAt.map { clock().timeIntervalSince($0) } ?? 0
+        // Pending audio was captured before now: backdate the anchor by it.
+        let buffered = Double(pending[track]?.count ?? 0) / Self.bytesPerSecond
+        let anchor = startedAt.map { clock().timeIntervalSince($0) - buffered } ?? 0
         transcripts[track, default: TrackTranscript(track: track)].beginSession(anchor: max(0, anchor))
         Task { [weak self] in
             for await message in s.messages {
                 await self?.received(message, track: track, from: s)
             }
-            await self?.sessionEnded(track, s)
+            await self?.streamClosed(track, s)
         }
         return s
     }
@@ -93,26 +137,44 @@ public actor LiveTranscriber {
             publish()
         case .readyToStop:
             s.cancel()
+            sessionEnded(track, s, unexpected: false)
         case .config(let pcmInput) where !pcmInput:
             // Something on the port that wasn't started with --pcm-input would
-            // try to ffmpeg-decode raw PCM and produce nothing.
-            onProblem("WhisperLiveKit on this port was not started with --pcm-input — stop it and let Teleprompter launch its own")
+            // try to ffmpeg-decode raw PCM and produce nothing. Latch the track
+            // so we don't reconnect to it twice a second.
+            problem("WhisperLiveKit on this port was not started with --pcm-input — stop it and let Teleprompter launch its own")
+            nonPCM.insert(track)
+            pending[track] = nil
             s.cancel()
+            sessionEnded(track, s, unexpected: false)
         case .error(let why):
-            onProblem("WhisperLiveKit: \(why)")
+            problem("WhisperLiveKit: \(why)")
         default:
             break
         }
     }
 
-    private func sessionEnded(_ track: LiveTrack, _ s: TranscriptionSession) {
+    private func streamClosed(_ track: LiveTrack, _ s: TranscriptionSession) {
+        let expected = finishing.remove(ObjectIdentifier(s)) != nil
+        sessionEnded(track, s, unexpected: !expected)
+    }
+
+    private func sessionEnded(_ track: LiveTrack, _ s: TranscriptionSession, unexpected: Bool) {
         guard sessions[track] === s else { return }
         sessions[track] = nil
+        finishing.remove(ObjectIdentifier(s))
         transcripts[track]?.endSession()
+        if unexpected { retryAfter[track] = clock().addingTimeInterval(Self.retryDelay) }
+    }
+
+    private func problem(_ message: String) {
+        guard reported.insert(message).inserted else { return }
+        onProblem(message)
     }
 
     private func finishAll() async {
         for (track, s) in sessions {
+            finishing.insert(ObjectIdentifier(s))
             if let tail = pending[track], !tail.isEmpty { try? await s.send(tail) }
             await s.finish()
         }
@@ -127,6 +189,7 @@ public actor LiveTranscriber {
             transcripts[track]?.endSession()
         }
         sessions = [:]
+        finishing = []
     }
 
     private func publish() {

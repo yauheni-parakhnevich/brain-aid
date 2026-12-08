@@ -17,6 +17,9 @@ public final class WLKSession: TranscriptionSession, @unchecked Sendable {
     public init(port: Int) {
         let ws = URLSession.shared.webSocketTask(with: URL(string: "ws://127.0.0.1:\(port)/asr")!)
         let (stream, cont) = AsyncStream.makeStream(of: WLKMessage.self)
+        // WLK resends every line on each update; the 1 MiB default is too small for long calls.
+        ws.maximumMessageSize = 16 << 20
+        cont.onTermination = { _ in ws.cancel(with: .goingAway, reason: nil) }
         task = ws
         messages = stream
         ws.resume()

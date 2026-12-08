@@ -72,6 +72,8 @@ public struct TrackTranscript: Sendable {
             }
         // WLK resends the full list, so a shorter one mid-session is not a
         // real shrink; applying it would wipe marks and re-emit text later.
+        // Assumes WLK diarization is off: with it on, lines can be re-split
+        // or merged and a legitimately shorter list would be ignored.
         guard next.count >= current.count else { return [] }
         var deltas: [TextDelta] = []
         var updated: [Utterance] = []
