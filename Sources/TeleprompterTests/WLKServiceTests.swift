@@ -140,8 +140,8 @@ func wlkServiceTests() async {
         server.close()
         expect(await waitUntil(5) { FileManager.default.fileExists(atPath: log.path) }, "launched our own when it went away")
         expect(states.items.contains { if case .failed = $0 { true } else { false } }, "reported")
+        expect(await waitUntil(3) { readPid(pidFile) != nil }, "own child has a pidfile")
         let child = readPid(pidFile) ?? -1
-        expect(child > 0, "own child has a pidfile")
         s.stop()
         expect(await waitUntil(3) { kill(child, 0) != 0 }, "child stopped")
     }

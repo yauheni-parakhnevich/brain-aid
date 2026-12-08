@@ -10,6 +10,9 @@ struct ContentView: View {
             if let err = model.lastError {
                 Text(err).font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
             }
+            if let problem = model.transcriberProblem {
+                Text(problem).font(.caption).foregroundStyle(.red).padding(.horizontal, 8)
+            }
             if case .failed(let why) = model.wlk {
                 Text(why).font(.caption).foregroundStyle(.orange).padding(.horizontal, 8)
             }

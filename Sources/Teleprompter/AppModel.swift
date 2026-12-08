@@ -8,7 +8,8 @@ final class AppModel: ObservableObject {
     @Published var wlk: WLKState = .starting
     @Published var turns: [TimelineEntry] = []
     @Published var follow = true
-    @Published var lastError: String?
+    @Published var lastError: String?           // control command errors
+    @Published var transcriberProblem: String?  // cleared when WLK is (again) ready
 
     let config = TeleprompterConfig.load()
     private var service: WLKService?
@@ -30,7 +31,7 @@ final class AppModel: ObservableObject {
             },
             onDelta: { _ in },        // stage 3: suggestion trigger
             onProblem: { [weak self] problem in
-                Task { @MainActor in self?.lastError = problem }
+                Task { @MainActor in self?.transcriberProblem = problem }
             })
         self.transcriber = transcriber
 
@@ -39,7 +40,10 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.wlk = state
                 // A (re)started WLK lifts the per-track backoff and non-PCM latch.
-                if case .ready = state { await self.transcriber?.resetBackoff() }
+                if case .ready = state {
+                    self.transcriberProblem = nil
+                    await self.transcriber?.resetBackoff()
+                }
             }
         }
         service.start()

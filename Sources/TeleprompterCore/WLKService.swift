@@ -160,9 +160,10 @@ public final class WLKService: @unchecked Sendable {
             return
         }
         process = p
+        // Under the lock, so stop()/exited() can't remove it before it exists.
+        try? Data("\(p.processIdentifier)\n".utf8).write(to: pidFile, options: .atomic)
         lock.unlock()
         try? logHandle?.close()   // the child has its own copy
-        try? Data("\(p.processIdentifier)\n".utf8).write(to: pidFile, options: .atomic)
         pollReady(p, waited: 0)
     }
 
