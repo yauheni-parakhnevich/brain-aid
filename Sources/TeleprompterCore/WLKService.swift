@@ -17,12 +17,19 @@ public final class WLKService: @unchecked Sendable {
     private var stopping = false
     fileprivate var failures = 0
 
+    private let logFile: URL
+    private let restartDelay: @Sendable (Int) -> TimeInterval
+
     public static var logURL: URL {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/teleprompter-wlk.log")
     }
 
-    public init(config: TeleprompterConfig, onState: @escaping @Sendable (WLKState) -> Void) {
+    public init(config: TeleprompterConfig, logURL: URL = WLKService.logURL,
+                restartDelay: @escaping @Sendable (Int) -> TimeInterval = { TimeInterval(WLKService.backoff($0)) },
+                onState: @escaping @Sendable (WLKState) -> Void) {
         self.config = config
+        self.logFile = logURL
+        self.restartDelay = restartDelay
         self.onState = onState
     }
 
@@ -37,7 +44,7 @@ public final class WLKService: @unchecked Sendable {
     public func start() {
         Task {
             if await isReady() { onState(.ready); return }
-            launch()
+            launch()   // checks `stopping` itself
         }
     }
 
@@ -47,26 +54,42 @@ public final class WLKService: @unchecked Sendable {
     }
 
     private func launch() {
+        lock.lock(); let halted = stopping; lock.unlock()
+        if halted { return }
         let binary = TeleprompterConfig.expand(config.wlkBinary)
         guard FileManager.default.isExecutableFile(atPath: binary) else {
             onState(.failed("no wlk at \(binary) — uv tool install --python 3.12 \"whisperlivekit[mlx-whisper]\""))
             return
         }
         onState(.starting)
-        FileManager.default.createFile(atPath: Self.logURL.path, contents: nil)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: binary)
-        p.arguments = Self.arguments(config)
-        if let log = try? FileHandle(forWritingTo: Self.logURL) {
+        let args = Self.arguments(config)
+        p.arguments = args
+        if !FileManager.default.fileExists(atPath: logFile.path) {
+            FileManager.default.createFile(atPath: logFile.path, contents: nil)
+        }
+        var logHandle: FileHandle?
+        if let log = try? FileHandle(forWritingTo: logFile) {
+            _ = try? log.seekToEnd()
+            let line = "--- launch \(ISO8601DateFormatter().string(from: Date())) \(binary) \(args.joined(separator: " "))\n"
+            try? log.write(contentsOf: Data(line.utf8))
             p.standardOutput = log
             p.standardError = log
+            logHandle = log
         }
         p.terminationHandler = { [weak self] _ in self?.exited() }
+        lock.lock()
+        if stopping { lock.unlock(); try? logHandle?.close(); return }
         do { try p.run() } catch {
+            lock.unlock()
+            try? logHandle?.close()
             onState(.failed("wlk failed to start: \(error)"))
             return
         }
-        lock.lock(); process = p; lock.unlock()
+        process = p
+        lock.unlock()
+        try? logHandle?.close()   // the child has its own copy
         Task { await waitForReady() }
     }
 
@@ -99,9 +122,9 @@ public final class WLKService: @unchecked Sendable {
         failures += 1
         lock.unlock()
         guard !stop else { return }
-        let wait = Self.backoff(n)
-        onState(.failed("wlk exited — restarting in \(wait)s (log: \(Self.logURL.path))"))
-        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(wait)) { [weak self] in self?.launch() }
+        let wait = restartDelay(n)
+        onState(.failed("wlk exited — restarting in \(Int(wait.rounded(.up)))s (log: \(logFile.path))"))
+        DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(Int(wait * 1000))) { [weak self] in self?.launch() }
     }
 
     private func isReady() async -> Bool {

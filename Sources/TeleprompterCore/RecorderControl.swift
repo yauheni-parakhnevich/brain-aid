@@ -20,15 +20,28 @@ public enum RecorderControl {
                                     userInfo: [NSLocalizedDescriptionKey: "hearingaid is not running"]))
         }
         defer { close(fd) }
-        _ = UnixSocket.writeAll(fd, Data("\"\(cmd.rawValue)\"\n".utf8))
+        if cmd != .stop {
+            // ControlServer is serial: during post-processing it won't answer.
+            var tv = timeval(tv_sec: 5, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        }
+        guard UnixSocket.writeAll(fd, Data("\"\(cmd.rawValue)\"\n".utf8)) else {
+            return .failure(NSError(domain: "teleprompter", code: 3,
+                                    userInfo: [NSLocalizedDescriptionKey: "could not send command to hearingaid"]))
+        }
+        var data = Data()
         var buf = [UInt8](repeating: 0, count: 4096)
-        let n = read(fd, &buf, buf.count)
-        guard n > 0 else {
+        while !data.contains(UInt8(ascii: "\n")) {
+            let n = read(fd, &buf, buf.count)
+            if n < 0 && errno == EINTR { continue }
+            if n <= 0 { break }
+            data.append(contentsOf: buf[0..<n])
+        }
+        guard !data.isEmpty else {
             return .failure(NSError(domain: "teleprompter", code: 2,
                                     userInfo: [NSLocalizedDescriptionKey: "no reply from hearingaid"]))
         }
-        var data = Data(buf[0..<n])
-        if data.last == UInt8(ascii: "\n") { data.removeLast() }
+        if let nl = data.firstIndex(of: UInt8(ascii: "\n")) { data = data[data.startIndex..<nl] }
         return Result { try JSONDecoder().decode(RecorderReply.self, from: data) }
     }
 }

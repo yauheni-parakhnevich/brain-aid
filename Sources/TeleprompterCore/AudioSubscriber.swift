@@ -15,16 +15,21 @@ public final class AudioSubscriber: @unchecked Sendable {
     private let retryInterval: TimeInterval
     private let lock = NSLock()
     private var running = false
+    private var started = false
     private var fd: Int32 = -1
 
     public init(socketPath: String, retryInterval: TimeInterval = 2) {
         self.socketPath = socketPath
         self.retryInterval = retryInterval
         (events, cont) = AsyncStream.makeStream(of: SubscriberEvent.self, bufferingPolicy: .unbounded)
+        cont.onTermination = { [weak self] _ in self?.stop() }
     }
 
     public func start() {
-        lock.lock(); running = true; lock.unlock()
+        lock.lock()
+        if started { lock.unlock(); return }
+        started = true; running = true
+        lock.unlock()
         let t = Thread { [self] in loop() }
         t.name = "teleprompter.audio.subscriber"
         t.start()
@@ -49,6 +54,7 @@ public final class AudioSubscriber: @unchecked Sendable {
             var decoder = LiveFrameDecoder()
             while isRunning {
                 let n = read(f, &buf, buf.count)
+                if n < 0 && errno == EINTR { continue }
                 if n <= 0 { break }
                 guard let items = try? decoder.feed(Data(buf[0..<n])) else { break }
                 items.forEach { cont.yield(.item($0)) }
