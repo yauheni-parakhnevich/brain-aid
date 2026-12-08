@@ -32,15 +32,15 @@ struct ContextSheet: View {
                     Button(r.folder) { folder = r.folder; prompt = r.prompt; note = nil }.buttonStyle(.link)
                 }
             }
-            if model.context.truncated {
-                Text("Context folder is larger than \(model.config.contextCapBytes / 1000) KB — later notes were left out.")
-                    .font(.caption).foregroundStyle(.orange)
+            if model.context.searched {
+                Text("Larger than \(model.config.contextCapBytes / 1000) KB: searched for each question instead of sent whole.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
             HStack {
                 if model.loadingContext {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("\(model.context.notes.count) notes, \(model.context.bytes / 1000) KB").font(.caption)
+                    Text("\(model.context.files.count) notes, \(model.context.totalBytes / 1000) KB").font(.caption)
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }

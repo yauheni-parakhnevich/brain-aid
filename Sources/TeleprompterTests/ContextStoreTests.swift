@@ -29,16 +29,20 @@ func contextStoreTests() {
         expectEqual(b.notes.map(\.path), ["Projects/Acme/a.md", "Projects/Acme/sub/b.md"], "sorted, .md only, no hidden, no _prompt")
         expectEqual(b.notes.first?.text, "Alpha note")
         expectEqual(b.promptFromFolder, "Goal: agree the test scope.")
-        expectEqual(b.truncated, false)
+        expectEqual(b.searched, false)
+        expectEqual(b.files.map(\.relative), ["a.md", "sub/b.md"])
+        expectEqual(b.totalBytes, 19)
         expectEqual(b.folder, "Projects/Acme")
 
-        // Cap: whole notes until the cap; the first note alone is cut to fit.
-        let capped = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 12)
-        expectEqual(capped.notes.map(\.path), ["Projects/Acme/a.md"])
-        expectEqual(capped.truncated, true)
-        let tiny = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 5)
-        expectEqual(tiny.notes.first?.text, "Alpha")
-        expectEqual(tiny.truncated, true)
+        // Over the cap: nothing is sent whole; every note is listed for search.
+        let exact = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 19)
+        expectEqual(exact.searched, false, "exactly at the cap is sent whole")
+        let big = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 18)
+        expectEqual(big.searched, true)
+        expectEqual(big.notes, [])
+        expectEqual(big.files.map(\.path), ["Projects/Acme/a.md", "Projects/Acme/sub/b.md"])
+        expectEqual(big.totalBytes, 19)
+        expectEqual(big.promptFromFolder, "Goal: agree the test scope.")
 
         expectEqual(ContextBundle.empty.notes, [])
 
@@ -92,8 +96,8 @@ func contextStoreTests() {
         expectEqual(try ContextStore.load(folder: folder, vaultRoot: nil, capBytes: 10_000).notes.count, 3)
         // The cap applies outside too.
         let capped = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 7)
-        expectEqual(capped.notes.map(\.path), ["Client X/a.md"])
-        expectEqual(capped.truncated, true)
+        expectEqual(capped.searched, true)
+        expectEqual(capped.files.map(\.path), ["Client X/a.md", "Client X/notes.txt", "Client X/sub/c.markdown"])
 
         // Stored folder strings: vault-relative inside, absolute outside.
         let vp = vault.path
@@ -116,6 +120,62 @@ func contextStoreTests() {
         // A sibling whose name starts with the vault's is outside.
         let sibling = URL(fileURLWithPath: vault.path + "-old/x")
         expectEqual(ContextStore.storedFolder(sibling, vaultPath: vp), sibling.path)
+    }
+
+    suite("ContextBundle search") {
+        let rg = "/opt/homebrew/bin/rg"
+        // Inside the vault: keys are vault-relative; the root _prompt.md is not a hit.
+        let vault = try makeVault([
+            "Projects/Acme/_prompt.md": "kafka goal",
+            "Projects/Acme/a.md": "Kafka cluster has three brokers",
+            "Projects/Acme/sub/b.md": "kafka only",
+            "Projects/Acme/c.md": "nothing here",
+            "Projects/Other/d.md": "kafka cluster elsewhere",
+        ])
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let inside = try ContextStore.load(folder: vault.appendingPathComponent("Projects/Acme"),
+                                           vaultRoot: vault, capBytes: 10)
+        expectEqual(inside.searched, true)
+        let hits = inside.search(terms: ["kafka", "cluster"], rgBinary: rg)
+        expectEqual(hits.map(\.path), ["Projects/Acme/a.md", "Projects/Acme/sub/b.md"],
+                    "ranked, keyed by vault path, only the context folder, no _prompt.md")
+        expect(hits.first?.text.contains("three brokers") == true)
+        expectEqual(inside.search(terms: ["kafka"], rgBinary: rg, limit: 1).count, 1)
+
+        // Best matches go whole while they fit the cap; the rest as excerpts.
+        let long = "Kafka cluster sizing.\n" + String(repeating: "filler line\n", count: 300) + "kafka tail\n"
+        let mixed = try makeVault(["Big/a.md": long, "Big/b.md": long + "cluster again\n", "Big/c.md": "kafka small"])
+        defer { try? FileManager.default.removeItem(at: mixed) }
+        let cap = long.utf8.count + 20   // room for one long note, then c.md
+        let m = try ContextStore.load(folder: mixed.appendingPathComponent("Big"), vaultRoot: mixed, capBytes: cap)
+        expectEqual(m.searched, true)
+        let mh = m.search(terms: ["kafka", "cluster"], rgBinary: rg)
+        expectEqual(mh.map(\.path), ["Big/b.md", "Big/a.md", "Big/c.md"])
+        expect(mh[0].text.hasSuffix("cluster again\n"), "best match sent whole")
+        expect(!mh[1].text.contains("kafka tail"), "no room left: an excerpt")
+        expectEqual(mh[2].text, "kafka small")
+
+        // Sent whole: no search.
+        let whole = try ContextStore.load(folder: vault.appendingPathComponent("Projects/Acme"),
+                                          vaultRoot: vault, capBytes: 10_000)
+        expectEqual(whole.search(terms: ["kafka"], rgBinary: rg), [])
+
+        // Outside: same files as load reads, even ones ignore files hide.
+        let outer = try makeVault([
+            "Client X/.ignore": "private/\n",
+            "Client X/private/p.md": "kafka in an ignored folder",
+            "Client X/UPPER.MD": "kafka shouting",
+            "Client X/notes.txt": "kafka in text",
+            "Client X/code.swift": "kafka in code",
+            "Client X/node_modules/x.md": "kafka dependency",
+            "Client X/sub/build/y.md": "kafka build output",
+        ])
+        defer { try? FileManager.default.removeItem(at: outer) }
+        let out = try ContextStore.load(folder: outer.appendingPathComponent("Client X"), vaultRoot: vault, capBytes: 5)
+        expectEqual(out.searched, true)
+        expectEqual(out.files.map(\.path), ["Client X/UPPER.MD", "Client X/notes.txt", "Client X/private/p.md"])
+        expectEqual(out.search(terms: ["kafka"], rgBinary: rg).map(\.path).sorted(),
+                    ["Client X/UPPER.MD", "Client X/notes.txt", "Client X/private/p.md"])
     }
 
     suite("ContextStore symlinks") {

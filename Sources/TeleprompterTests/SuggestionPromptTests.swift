@@ -5,7 +5,7 @@ func suggestionPromptTests() {
     suite("PromptBuilder") {
         let ctx = ContextBundle(folder: "Projects/Acme",
                                 notes: [ContextNote(path: "Projects/Acme/a.md", text: "Alpha facts")],
-                                truncated: false, promptFromFolder: nil)
+                                promptFromFolder: nil)
         let snippets = [VaultSnippet(path: "Tech/kafka.md", score: 2, text: "Kafka cluster: 3 brokers")]
         let utterances = [
             Utterance(track: .others, start: 10, end: 12, text: "Old remark."),
@@ -25,6 +25,23 @@ func suggestionPromptTests() {
         expect(!r.input.contains("Old remark."), "outside the 300 s window ending at the latest line")
         expect(r.input.contains("The other side just asked: \"How big is the cluster?\""))
         expectEqual(r.allowedNotes, ["Projects/Acme/a.md", "Tech/kafka.md"])
+
+        // A folder too large to send whole: listed, with matching excerpts.
+        let big = ContextBundle(folder: "Projects/Big", notes: [],
+                                files: ["a.md", "b.md", "c.md"].map {
+                                    ContextFile(path: "Projects/Big/\($0)", relative: $0,
+                                                fileURL: URL(fileURLWithPath: "/v/Projects/Big/\($0)"), bytes: 50_000)
+                                }, searched: true, promptFromFolder: nil)
+        let s = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: big,
+                                    contextSnippets: [VaultSnippet(path: "Projects/Big/b.md", score: 1, text: "B excerpt")],
+                                    snippets: [VaultSnippet(path: "Projects/Big/c.md", score: 1, text: "dup"),
+                                               VaultSnippet(path: "Tech/kafka.md", score: 1, text: "Kafka")],
+                                    transcript: [], windowSeconds: 300)
+        expect(s.input.contains("too large to include whole"))
+        expect(s.input.contains("- Projects/Big/a.md\n- Projects/Big/b.md\n- Projects/Big/c.md"), "every note listed")
+        expect(s.input.contains("## Projects/Big/b.md\nB excerpt"))
+        expect(!s.input.contains("dup"), "vault hits inside the context folder are dropped")
+        expectEqual(s.allowedNotes, ["Projects/Big/b.md", "Tech/kafka.md"], "only notes whose text was shown")
 
         let manual = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: .empty,
                                          snippets: [], transcript: [], windowSeconds: 300)

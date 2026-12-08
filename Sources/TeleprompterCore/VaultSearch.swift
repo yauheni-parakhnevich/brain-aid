@@ -43,6 +43,15 @@ public enum VaultSearch {
             .map { $0 }
     }
 
+    /// As `queryTerms(recent:window:limit:)`, but a detected question's own
+    /// terms come first: the lines around it (often the user's previous
+    /// answer) only fill the remaining slots.
+    public static func queryTerms(question: String?, recent: [String], window: String, limit: Int = 8) -> [String] {
+        let first = question.map { queryTerms(recent: [$0], window: window, limit: limit) } ?? []
+        let rest = queryTerms(recent: recent, window: window, limit: limit).filter { !first.contains($0) }
+        return Array((first + rest).prefix(limit))
+    }
+
     /// rg searches `.` and runs with the vault as its working directory:
     /// rg matches globs against the path as given, so an exclude glob like
     /// `!Projects/Acme/**` only works on vault-relative paths.
@@ -50,10 +59,17 @@ public enum VaultSearch {
     /// smaller and cheaper to parse than `--json`, which repeats whole lines.
     /// `--max-count` is per file and counts lines, so it is generous: a rare
     /// term below many lines of a common one must still be seen.
-    public static func rgArguments(terms: [String], excludeFolder: String?) -> [String] {
+    /// What vault search looks at: Markdown, not Obsidian's own settings.
+    public static let vaultGlobs = ["*.md", "!.obsidian/**"]
+
+    /// `noIgnore`: also search files that .gitignore and friends exclude.
+    public static func rgArguments(terms: [String], excludeFolder: String?, globs: [String] = vaultGlobs,
+                                   noIgnore: Bool = false) -> [String] {
         var args = ["--only-matching", "--null", "--line-number", "--with-filename", "--no-heading",
                     "--color", "never", "-i", "-F", "--max-count", "200", "--max-columns", "300",
-                    "--glob", "*.md", "--glob", "!.obsidian/**"]
+                    "--glob-case-insensitive"]   // "*.md" also matches "Note.MD", as loading does
+        if noIgnore { args.append("--no-ignore") }
+        for g in globs { args += ["--glob", g] }
         if let ex = excludeFolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), !ex.isEmpty {
             args += ["--glob", "!\(escapeGlob(ex))/**"]
         }
@@ -62,7 +78,7 @@ public enum VaultSearch {
     }
 
     /// Folder names may contain glob metacharacters, e.g. "[Archive]".
-    static func escapeGlob(_ s: String) -> String {
+    public static func escapeGlob(_ s: String) -> String {
         var out = ""
         for ch in s {
             if "*?[]{}\\".contains(ch) { out.append("\\") }
@@ -72,6 +88,24 @@ public enum VaultSearch {
     }
 
     struct Match { var path: String; var line: Int; var terms: Set<String> }
+
+    /// Context lines either side of the matched line in a snippet.
+    static let snippetRadius = 3
+
+    /// The matched line whose snippet window (±`radius` lines) holds the
+    /// most distinct terms, earliest on ties: a note's first match is often a
+    /// title or header, not the passage that answers. Returns the line and
+    /// its own terms (to centre an over-long line on).
+    static func bestLine(_ lines: [Int: Set<String>], radius: Int) -> (Int, Set<String>) {
+        let sorted = lines.keys.sorted()
+        var best = (line: sorted.first ?? 1, score: -1)
+        for l in sorted {
+            var window = Set<String>()
+            for m in sorted where abs(m - l) <= radius { window.formUnion(lines[m]!) }
+            if window.count > best.score { best = (l, window.count) }
+        }
+        return (best.line, lines[best.line] ?? [])
+    }
 
     /// Parses rg's `<path>\0<line>:<match>` lines. An unterminated last line
     /// (rg stopped at the timeout) is dropped: its match may be cut short.
@@ -137,11 +171,12 @@ public enum VaultSearch {
         return String(text[from...].prefix(cap))
     }
 
-    /// Top `limit` notes by distinct terms matched, each with a snippet around
+    /// Top `limit` notes by distinct terms matched (then by matches), each with a snippet around
     /// its first match. rg is stopped after `timeout` (SIGTERM, then SIGKILL);
     /// whatever it printed by then is used. Never throws: no rg or no terms → [].
     public static func search(terms: [String], vault: String, excludeFolder: String?,
-                              rgBinary: String, timeout: TimeInterval = 1.5, limit: Int = 5) -> [VaultSnippet] {
+                              rgBinary: String, globs: [String] = vaultGlobs, noIgnore: Bool = false,
+                              timeout: TimeInterval = 1.5, limit: Int = 5) -> [VaultSnippet] {
         guard !terms.isEmpty, FileManager.default.isExecutableFile(atPath: rgBinary) else { return [] }
         let fm = FileManager.default
         let outURL = fm.temporaryDirectory.appendingPathComponent("tp-rg-\(UUID().uuidString).out")
@@ -150,7 +185,7 @@ public enum VaultSearch {
         guard let out = try? FileHandle(forWritingTo: outURL) else { return [] }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: rgBinary)
-        p.arguments = rgArguments(terms: terms, excludeFolder: excludeFolder)
+        p.arguments = rgArguments(terms: terms, excludeFolder: excludeFolder, globs: globs, noIgnore: noIgnore)
         p.currentDirectoryURL = URL(fileURLWithPath: vault)
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
@@ -179,19 +214,25 @@ public enum VaultSearch {
             relCache[raw] = r
             return r
         }
-        var byFile: [String: (terms: Set<String>, first: Int, firstTerms: Set<String>)] = [:]
+        var byFile: [String: (terms: Set<String>, hits: Int, lines: [Int: Set<String>])] = [:]
         for m in parseMatches((try? Data(contentsOf: outURL)) ?? Data()) {
             let key = rel(m.path)
-            var e = byFile[key] ?? ([], m.line, m.terms)
+            var e = byFile[key] ?? ([], 0, [:])
             e.terms.formUnion(m.terms)
-            if m.line < e.first { e.first = m.line; e.firstTerms = m.terms }
+            e.hits += 1
+            e.lines[m.line, default: []].formUnion(m.terms)
             byFile[key] = e
         }
         var hits: [VaultSnippet] = []
-        for (key, e) in byFile.sorted(by: {
-            $0.value.terms.count != $1.value.terms.count ? $0.value.terms.count > $1.value.terms.count : $0.key < $1.key
+        // Distinct terms first; then more matches, so near-identical notes
+        // that tie on terms don't win by path order alone.
+        for (key, e) in byFile.sorted(by: { a, b in
+            if a.value.terms.count != b.value.terms.count { return a.value.terms.count > b.value.terms.count }
+            if a.value.hits != b.value.hits { return a.value.hits > b.value.hits }
+            return a.key < b.key
         }) {
-            let text = snippet(file: root + "/" + key, line: e.first, terms: e.firstTerms)
+            let (line, terms) = bestLine(e.lines, radius: snippetRadius)
+            let text = snippet(file: root + "/" + key, line: line, terms: terms, radius: snippetRadius)
             if text.isEmpty { continue }
             hits.append(VaultSnippet(path: key, score: e.terms.count, text: text))
             if hits.count == limit { break }

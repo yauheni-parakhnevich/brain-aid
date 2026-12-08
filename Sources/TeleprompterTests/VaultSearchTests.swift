@@ -10,6 +10,23 @@ func vaultSearchTests() {
         let terms = VaultSearch.queryTerms(recent: recent, window: window, limit: 3)
         expectEqual(terms, ["timeline", "cluster", "kafka"])
 
+        // A question's own terms come first; recent lines fill the rest.
+        let qTerms = VaultSearch.queryTerms(question: "Why did FastLane fail?",
+                                            recent: ["Check the current brief for exact figures.", "Why did FastLane fail?"],
+                                            window: "brief brief current", limit: 3)
+        expectEqual(qTerms, ["fail", "fastlane", "figures"])
+        expectEqual(VaultSearch.queryTerms(question: nil, recent: recent, window: window, limit: 3), terms)
+
+        // The snippet sits where the most terms meet, not at the first match.
+        let doc = try makeVault([
+            "brief.md": "# Kafka brief\nSEALED header\n\n\n\n\n\n\n\nThe Kafka cluster timeline: three brokers by Q1.\nmore",
+        ])
+        defer { try? FileManager.default.removeItem(at: doc) }
+        let best = VaultSearch.search(terms: ["kafka", "cluster", "timeline"], vault: doc.path, excludeFolder: nil,
+                                      rgBinary: "/opt/homebrew/bin/rg")
+        expect(best.first?.text.contains("three brokers") == true, "snippet at the densest match")
+        expect(best.first?.text.contains("# Kafka brief") == false, "not at the header's lone match")
+
         let vault = try makeVault([
             "Projects/Acme/ctx.md": "kafka timeline in context folder",
             "Tech/kafka.md": "Kafka cluster sizing\nline2\nline3\nThe deployment timeline is Q1\nline5",

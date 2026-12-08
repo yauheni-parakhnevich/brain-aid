@@ -26,7 +26,7 @@ hearingaid batch transcript and summary keep working unchanged.
 | Audio source | Extend hearingaid (`../recorder`) with a live PCM stream; it keeps capture and TCC permissions |
 | Live STT | WhisperLiveKit (`wlk`, v0.2.28+, Apache-2.0), `--pcm-input`, MLX backend, English only |
 | LLM | `claude -p` (same as hearingaid summaries), no tools |
-| Context | Context folder (in the vault or anywhere on disk) inlined whole (size-capped) + ripgrep keyword search over the vault |
+| Context | Context folder (in the vault or anywhere on disk) inlined whole, or searched when larger than the cap, + ripgrep keyword search over the vault |
 | Trigger | Auto on an other-side sentence of 2+ words ending in `?` after 2 s of quiet, plus hotkey/button |
 | UI | Native SwiftUI floating panel, SwiftPM + Command Line Tools, assembled into a signed `.app` |
 | Languages | English only |
@@ -151,9 +151,13 @@ socket vanishes it reconnects every 2 s.
   keyed by `<folder name>/<path in folder>`, skipping `node_modules`,
   `.build`, `build`, `dist`, `vendor`, `Pods` and `DerivedData`. Facts linked
   to these notes open the file in its default app.
-- Hidden files and folders are always skipped. Notes are read in path order
-  until `contextCapBytes` (default 60 KB) of text; the rest is left out with
-  a visible warning. A first note larger than the cap alone keeps its head.
+- Hidden files and folders are always skipped. When the notes add up to at
+  most `contextCapBytes` (default 60 KB), they are all sent whole with every
+  call. A larger folder is searched instead, like the vault: each call lists
+  every note path and adds the up to 10 notes ripgrep ranks best for the
+  conversation: whole, best first, while they fit in `contextCapBytes`, the
+  rest as excerpts (ignore files are not honoured, so search sees exactly the
+  notes listed). Only notes whose text the model was shown can become links.
 - `_prompt.md` at the folder's root is not a note: it pre-fills an empty
   prompt field (when the folder is chosen, and when it is loaded).
 - Stored in config as vault-relative when inside the vault, else absolute.
