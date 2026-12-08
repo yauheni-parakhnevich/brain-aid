@@ -1,8 +1,8 @@
 # Teleprompter
 
-A floating macOS window that shows a near-realtime "You" / "Others" transcript of your current call. Audio comes from hearingaid via its `audio.sock` live stream. Transcription runs locally in a WhisperLiveKit (WLK) server that the app launches and supervises itself.
+A floating macOS window that shows a near-realtime "You" / "Others" transcript of your current call, and suggests answers, follow-up questions and facts from your notes. Audio comes from hearingaid via its `audio.sock` live stream. Transcription runs locally in a WhisperLiveKit (WLK) server that the app launches and supervises itself. Suggestions come from `claude -p`, grounded in a context folder and your Obsidian vault.
 
-Status: stage 2 (live transcript) is built and working. Stage 3 (suggestions from the Obsidian vault) is planned in `docs/superpowers/plans/2026-12-08-suggestions.md` and not built yet.
+Status: stage 2 (live transcript) is built and working. Stage 3 (suggestions) is built and unit-tested; the smoke test against real `claude` and the end-to-end check with a recording are still pending (`docs/superpowers/plans/2026-12-08-suggestions.md`, Tasks 12–13).
 
 Verified end to end with real hearingaid in mic-only mode, and with the fake recorder on two tracks (transcript lag median ~1.9 s, p90 ~2.9 s with `small.en`).
 
@@ -15,6 +15,8 @@ Verified end to end with real hearingaid in mic-only mode, and with the fake rec
   ```
   uv tool install --python 3.12 "whisperlivekit[mlx-whisper]"
   ```
+
+- For suggestions: Claude Code's `claude` CLI at `~/.local/bin/claude` (signed in), and ripgrep at `/opt/homebrew/bin/rg` (`brew install ripgrep`). Without `rg` suggestions still work, without vault snippets.
 
 ## Build and run
 
@@ -35,9 +37,40 @@ It restarts WLK with backoff if it dies and stops it on quit. The child's pid is
 
 hearingaid handles one control command at a time, and `stop` only replies once its post-processing (whisper) is done, which can take minutes. The app therefore waits for every reply: while a command is out, the header says "waiting for hearingaid…" and the buttons are disabled. After any stop, including one issued outside the app (for example `hearingaid stop` in a terminal), the header shows "transcribing last call…" until hearingaid answers a `status` request, then "idle".
 
+## Suggestions
+
+The right side of the window holds three cards:
+
+- **Answers**: what you could say in reply to the question just asked.
+- **Ask**: follow-up questions that serve your goal.
+- **Facts**: short facts from your notes that matter right now.
+
+Click an answer, a question or a fact without a link to copy it. A fact with a link (underlined) opens its note: in Obsidian for a vault note, in the default app for a note from a context folder outside the vault. A fact only links to a note the model was actually shown. The last suggestion stays visible while the next one is being prepared ("Thinking…").
+
+### Choosing a context
+
+Click **Context…**:
+
+- **Vault**: one of the vaults Obsidian knows. By default, the one open in Obsidian, else the most recently used one; `vaultPath` in the config overrides that.
+- **Folder**: the notes for this conversation, inlined in full up to `contextCapBytes` (a warning shows when notes were left out). It can be anywhere on disk. Inside the vault, it holds `.md` notes, is stored vault-relative and is left out of vault search, since its notes are already sent in full. Outside the vault, `.md`, `.markdown` and `.txt` files are read, and build and dependency folders (`node_modules`, `build`, `dist`, …) are skipped. The vault root itself is refused: the vault is searched anyway.
+- **Prompt**: what you want from the conversation. A `_prompt.md` at the folder's root fills an empty prompt.
+
+**Apply** loads the folder and remembers it under **Recent** (up to five). The most recent context is loaded again at launch.
+
+### When suggestions run
+
+- **Automatically**, when the other side finishes a sentence ending in `?` and then stays quiet for 2 s. A question fires once, even when the transcriber later revises it.
+- **On demand**, with the global hotkey ⌃⌥Space (no Accessibility permission needed; change it with `hotkey`) or the **Suggest** button. A manual request cancels a running one and runs at once.
+
+One call runs at a time. Questions asked meanwhile collapse into one follow-up call, built from the transcript as it is when that call starts. Each call takes the last `transcriptWindowSeconds` of the transcript, the context notes, and up to 5 snippets from the vault found by ripgrep with words from the last few lines (rarest first). A new recording or quitting the app cancels a running call.
+
+### suggestions.md
+
+Every suggestion is appended to `suggestions.md` in the recording's folder, next to hearingaid's files, under a heading with the time since the recording started and the trigger (`Q: <question>` or `manual`). Linked facts carry an Obsidian `[[wikilink]]`. Suggestions that arrive after Stop still go to that recording.
+
 ## Configuration
 
-Optional file: `~/Library/Application Support/teleprompter/config.json`. Every key is optional; a missing or unreadable file gives the defaults.
+Optional file: `~/Library/Application Support/teleprompter/config.json`. Every key is optional; a missing or empty file gives the defaults. Each key falls back to its default on its own, so one wrong value does not reset the others. A file that is not a JSON object is reported in the window, the app runs on defaults, and it never overwrites that file. The app writes `vaultPath` and `recentContexts` when you apply a context, keeping any other keys.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
@@ -46,6 +79,14 @@ Optional file: `~/Library/Application Support/teleprompter/config.json`. Every k
 | `wlkBackend` | `mlx-whisper` | WLK backend |
 | `wlkPort` | `8765` | WLK port (bound to 127.0.0.1) |
 | `recorderSupportDir` | `~/Library/Application Support/hearingaid` | Folder holding hearingaid's `audio.sock` and `hearingaidd.sock` |
+| `vaultPath` | none | Obsidian vault. Unset: the vault open in Obsidian, else the most recently used one |
+| `claudeBinary` | `~/.local/bin/claude` | `claude` CLI |
+| `rgBinary` | `/opt/homebrew/bin/rg` | ripgrep (absolute: an app started from Finder has no Homebrew `PATH`) |
+| `suggestionModel` | `sonnet` | Model for suggestions |
+| `contextCapBytes` | `60000` | Most context-folder text sent per call |
+| `transcriptWindowSeconds` | `300` | How much recent transcript is sent per call |
+| `hotkey` | `ctrl+opt+space` | Suggest hotkey: modifiers (`ctrl`, `opt`, `cmd`, `shift`) + a letter, digit, `space`, `return` or `tab` |
+| `recentContexts` | `[]` | Recent folder and prompt pairs, written by the app |
 
 ## Development with the fake recorder
 
@@ -73,7 +114,9 @@ Optional env vars: `TELEPROMPTER_INTEGRATION_SECONDS` (default 25) and `TELEPROM
 
 ## Privacy
 
-Audio and transcription stay on this machine: audio goes from hearingaid over a local Unix socket to WLK on 127.0.0.1. Nothing is sent to any outside service in stage 2.
+Audio and transcription stay on this machine: audio goes from hearingaid over a local Unix socket to WLK on 127.0.0.1.
+
+Suggestions do send data to Anthropic, through `claude -p`: the transcript window (`transcriptWindowSeconds`, 5 minutes by default), the context folder's notes (up to `contextCapBytes`), your prompt, and up to 5 short vault snippets. `claude` runs with no tools, no MCP servers and none of your hooks or plugins. Audio and the vault as a whole are never sent. Automatic suggestions run whenever the other side asks a question, so any call the app transcribes can be sent this way.
 
 ## More
 
