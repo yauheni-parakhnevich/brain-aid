@@ -14,7 +14,8 @@ proposes:
 3. **Facts** — relevant notes/reminders from the vault, linked to the note.
 
 Success: transcript lines appear within ~1–3 s of speech; a suggestion set
-appears within ~10 s of a detected question or a hotkey press; the existing
+appears within ~10 s of a detected question (spike: ~7 s for the
+`claude -p` call) or a hotkey press; the existing
 hearingaid batch transcript and summary keep working unchanged.
 
 ## Decisions
@@ -52,42 +53,32 @@ teleprompter.app                                ▼
 
 ## Part 1 — hearingaid change: live audio stream
 
-**Why a separate socket.** `ControlServer` serves one client at a time,
-synchronously, closing after one reply. A long-lived stream on it would block
-`start`/`stop`. The stream gets its own Unix socket,
-`~/Library/Application Support/hearingaid/audio.sock`, with its own accept
-thread.
+Specified separately in the recorder repo:
+`recorder/docs/superpowers/specs/2026-12-08-live-audio-stream-design.md`.
+Summary: a new `audio.sock` streams framed PCM s16le 16 kHz mono per track
+(`you`/`others`/`room`), plus `started`/`stopped` events. `stopped` fires when
+capture ends, before whisper post-processing.
 
-**`LiveTap`** (new, `HearingAidCore`):
-- Fed from the mic tap closure and the system IOProc, after the buffer is
-  interpreted with its *actual* current format (the same format
-  `RateAdaptingWriter` uses), so Bluetooth HFP rate flips convert correctly.
-- Converts each buffer with `AVAudioConverter` to 16 kHz, mono, Int16.
-  One converter per track, rebuilt when the source format changes.
-- Hands frames to `AudioBroadcaster`, which holds subscriber connections. Each
-  subscriber has a bounded queue (~5 s of audio); when full, the oldest chunks
-  are dropped and a warning is logged. Capture threads never block on a
-  socket write.
-- When there are no subscribers, `LiveTap` does no conversion work.
+## Spike findings (2026-12-08, this machine)
 
-**Wire format** (`audio.sock`, server → client only):
+WhisperLiveKit 0.2.28 installed with `uv tool install --python 3.12
+"whisperlivekit[mlx-whisper]"`. It was run as `wlk --backend mlx-whisper
+--model base.en --language en --pcm-input`, with two concurrent `/asr`
+sessions fed a real 2-minute recording at real-time pace.
 
-```
-frame := track:UInt8  length:UInt32 (big-endian)  payload:[UInt8; length]
-track := 0 = you | 1 = others | 2 = room (mic-only)
-payload := PCM s16le, 16 kHz, mono
-```
-
-Plus one control frame type: `track = 255`, payload = UTF-8 JSON
-`{"event":"started","folder":"…","micOnly":false}` or `{"event":"stopped"}`.
-That way the subscriber learns about recording boundaries. A client may
-connect while idle and simply waits.
-
-**Unchanged:** wav writing, `stop` pipeline, summaries, CLI commands, config.
-
-**Tests (HearingAidTests):** frame encoding/decoding; broadcaster drop-oldest
-behaviour with a slow subscriber; conversion of 48 kHz float stereo and
-24 kHz mono buffers to 16 kHz s16 mono (length within ±1 frame, non-silent).
+- Server ready ~14 s after launch (first-run model download included).
+- Text trails audio by ~0.3–0.5 s. Both sessions ran concurrently without
+  falling behind.
+- With the default SimulStreaming policy, `buffer_transcription` stayed
+  empty. **Committed text grows in place inside the last `lines` entry.** A
+  new entry appears only after a long pause (~30–40 s), and silence shows up
+  as entries with `speaker: -2` and empty text. `lines` are paragraphs, not
+  utterances.
+- `base.en` garbled names noticeably. The model is a config value; compare
+  `small.en` / `large-v3-turbo` during implementation.
+- `claude -p --model sonnet`, flags as in hearingaid's `Summarizer`, ~53 KB
+  input: **6.5–6.8 s** per call. Valid JSON came back, but items arrived as
+  `{"text": …}` objects, not strings.
 
 ## Part 2 — teleprompter app
 
@@ -106,7 +97,7 @@ socket vanishes it reconnects every 2 s.
 **`WLKService`** — owns the WhisperLiveKit server process:
 - Launch: `wlk --pcm-input --language en --backend mlx-whisper --model <model>
   --host 127.0.0.1 --port <port>`, binary path from config (installed via
-  `uv tool install "whisperlivekit[mlx-whisper]"`).
+  `uv tool install --python 3.12 "whisperlivekit[mlx-whisper]"`).
 - Readiness: polls `http://127.0.0.1:<port>/` until it answers (model load
   takes a while on first run).
 - Restarts on unexpected exit, with backoff. stderr goes to
@@ -117,15 +108,28 @@ socket vanishes it reconnects every 2 s.
 (`URLSessionWebSocketTask`) to `/asr`:
 - Waits for the server's `config` message, checks `useAudioWorklet == true`
   (i.e. PCM input), then streams PCM chunks (~0.5 s).
-- Parses updates: `lines[]` = committed, `buffer_transcription` = partial.
-  The full `lines` list is resent each time, so the parser replaces the
-  track's committed list. It does not append.
+- Parses updates: `lines[]` = committed, `buffer_transcription` = partial
+  (usually empty, see spike). The full `lines` list is resent each time, so
+  the parser replaces the *current session's* list for that track. Entries
+  with `speaker == -2` or empty text are skipped.
+- **Sessions and reconnects.** Every WebSocket connection is a session that
+  starts at `0:00:00` with empty `lines`. Each session records a wall-clock
+  anchor: the recording's `startedAt` plus the audio already streamed on
+  that track before the session opened. Line times = anchor + `start`.
+  When a session ends (reconnect, recording stop), its lines are frozen into
+  the track's archive. A new session never overwrites the archive. This
+  covers subscribing mid-recording, WLK restarts and dropped audio.
+- **Deltas.** Since text grows inside a line, the transcriber diffs each
+  update against the previous text of the same session line and emits
+  `appended(track, text, at)` for the new suffix. Everything downstream
+  (UI, trigger) consumes deltas, never "new line" events.
 - On recording stop: sends an empty binary frame, waits for
   `{"type":"ready_to_stop"}`, then closes.
 - `TranscriptTimeline` merges both tracks' committed lines by start time
   (`H:MM:SS`, track-relative; both tracks start together, so offsets are
-  comparable) and exposes the current partial per track. It emits a
-  `committedLine(track, text, start)` event for new lines.
+  comparable) and exposes the current partial per track. For display it
+  splits paragraphs into sentences, and it starts a new visual turn when the
+  other track spoke in between.
 
 **`ContextStore`** — the session's context:
 - `contextFolder` (a folder inside the vault) and `contextPrompt` (free text;
@@ -143,17 +147,20 @@ socket vanishes it reconnects every 2 s.
   snippets and the vault-relative path.
 
 **`Trigger`**:
-- Auto: a new committed `Others` line (or `room` line in mic-only mode) that
-  ends with `?`, or starts with a question word (what, why, how, when, where,
-  who, which, can, could, would, should, do, does, did, is, are, will, have,
-  has). Debounced 2 s so a multi-sentence question fires once, after its last
-  line.
-- Manual: global hotkey (default ⌥⌘Space, configurable) and a button.
-  Manual triggers ignore the debounce.
+- Auto: works on `Others` deltas (`room` in mic-only mode). A sentence that
+  ends with `?` is a candidate. A question word at the start is **not** enough
+  on its own: those words (is, do, can, when…) are too common in ordinary
+  lines. The trigger fires after 2 s with no further `Others` text, so a
+  multi-sentence question fires once, after it ends.
+- Manual: global hotkey (default ⌃⌥Space, configurable; ⌥⌘Space is macOS's
+  Finder search) registered with Carbon `RegisterEventHotKey`, which needs no
+  Accessibility permission. Plus a button.
 
 **`Suggester`**:
-- At most one in-flight call. A new trigger cancels the running `claude`
-  process.
+- At most one in-flight call (~7 s each, per spike). While an **auto** call
+  runs, further auto triggers collapse into a single pending trigger that
+  runs when it finishes, using the then-current transcript. A **manual**
+  trigger pre-empts: it cancels the running process and runs immediately.
 - Prompt = system prompt (role, output contract, "only use the provided
   context; say so when unsure") + context prompt + context folder notes +
   vault snippets + last ~5 minutes of transcript (You/Others labelled).
@@ -162,8 +169,11 @@ socket vanishes it reconnects every 2 s.
   settings/hooks, `--output-format text`.
 - Output contract: a single JSON object
   `{"answers":[string], "questions":[string], "facts":[{"text":string,"note":string|null}]}`,
-  0–3 items each. The parser takes the first `{…}` block. If parsing fails,
-  the raw text is shown in the Answers card.
+  0–3 items each. The parser takes the first `{…}` block and accepts items
+  either as strings or as `{"text": …}` objects. A fact's `note` is kept only
+  if it matches a path actually supplied in the prompt (context folder or
+  vault snippet); otherwise it is shown without a link. If parsing fails, the
+  raw text is shown in the Answers card.
 - Every result is appended to `suggestions.md` in the active recording
   folder (timestamp, trigger, items).
 
@@ -172,6 +182,10 @@ socket vanishes it reconnects every 2 s.
 A floating `NSPanel`-backed window: always on top, resizable, translucent.
 - **Header:** recording state, Start / Start mic-only / Stop (via
   `RecorderLink`), WLK status dot, context picker (folder + prompt).
+  Recording state comes from `audio.sock` events, not from polling
+  `control.sock`, which blocks while hearingaid post-processes. Stop is sent
+  asynchronously: the UI switches to "processing" on the `stopped` event and
+  never waits for the control reply.
 - **Left:** transcript. Committed lines labelled You/Others. Current partials
   in grey italics. Auto-scrolls unless the user has scrolled up.
 - **Right:** three cards, Answers / Ask / Facts, with the last suggestion's
@@ -181,20 +195,25 @@ A floating `NSPanel`-backed window: always on top, resizable, translucent.
 
 ### Configuration
 
+`vaultPath` defaults to null. The first-run picker lists the vaults in
+`~/Library/Application Support/obsidian/obsidian.json` (two on this machine)
+and stores the choice. The vault name used in `obsidian://` links is the
+folder name.
+
 `~/Library/Application Support/teleprompter/config.json`. Missing keys fall
 back to defaults:
 
 ```json
 {
-  "vaultPath": "~/Obsidian/Vault",
+  "vaultPath": null,
   "wlkBinary": "~/.local/bin/wlk",
-  "wlkModel": "base.en",
+  "wlkModel": "small.en",
   "wlkPort": 8765,
   "claudeBinary": "~/.local/bin/claude",
   "suggestionModel": "sonnet",
   "contextCapBytes": 60000,
   "transcriptWindowSeconds": 300,
-  "hotkey": "opt+cmd+space",
+  "hotkey": "ctrl+opt+space",
   "recentContexts": []
 }
 ```
@@ -230,7 +249,8 @@ server → real `wlk` → check transcript lines appear; then one real
 
 ## Build order
 
-1. hearingaid: `LiveTap` + `AudioBroadcaster` + `audio.sock`.
+1. hearingaid: `LiveTap` + `AudioBroadcaster` + `audio.sock`, with its own
+   spec and plan in the recorder repo.
 2. teleprompter: `RecorderLink`, `WLKService`, `LiveTranscriber`, transcript UI
    (usable as a live-transcript app on its own).
 3. `ContextStore`, `VaultSearch`, `Trigger`, `Suggester`, suggestion cards.
