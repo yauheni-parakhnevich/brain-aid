@@ -15,6 +15,10 @@ public actor LiveTranscriber {
     public static let maxPendingBytes = 320_000
     /// Wait after a session fails or drops before opening another.
     public static let retryDelay: TimeInterval = 2
+    /// Unexpected session ends in a row, with no update, before `onProblem`.
+    public static let emptyDropLimit = 3
+    public static let emptyDropProblem =
+        "WhisperLiveKit keeps closing connections without transcribing — see ~/Library/Logs/teleprompter-wlk.log"
 
     private let makeSession: SessionFactory
     private let clock: @Sendable () -> Date
@@ -35,6 +39,10 @@ public actor LiveTranscriber {
     /// Sessions we asked to end (finish/readyToStop): no backoff when they close.
     private var finishing: Set<ObjectIdentifier> = []
     private var reported: Set<String> = []
+    /// Sessions that have received at least one update.
+    private var updated: Set<ObjectIdentifier> = []
+    /// Per track: unexpected session ends in a row without any update.
+    private var emptyDrops: [LiveTrack: Int] = [:]
 
     public init(makeSession: @escaping SessionFactory,
                 clock: @escaping @Sendable () -> Date = { Date() },
@@ -91,6 +99,7 @@ public actor LiveTranscriber {
         nonPCM = []
         retryAfter = [:]
         reported = []
+        emptyDrops = [:]
     }
 
     private func sendChunks(_ track: LiveTrack) async {
@@ -130,6 +139,8 @@ public actor LiveTranscriber {
         guard sessions[track] === s else { return }     // stale session
         switch message {
         case .update(let lines, _):
+            updated.insert(ObjectIdentifier(s))
+            emptyDrops[track] = 0
             guard var t = transcripts[track] else { return }
             let deltas = t.apply(lines)
             transcripts[track] = t
@@ -163,8 +174,17 @@ public actor LiveTranscriber {
         guard sessions[track] === s else { return }
         sessions[track] = nil
         finishing.remove(ObjectIdentifier(s))
+        let gotUpdate = updated.remove(ObjectIdentifier(s)) != nil
         transcripts[track]?.endSession()
-        if unexpected { retryAfter[track] = clock().addingTimeInterval(Self.retryDelay) }
+        guard unexpected else { return }
+        retryAfter[track] = clock().addingTimeInterval(Self.retryDelay)
+        // A server that accepts connections but never transcribes (wrong
+        // program on the port, broken model) would otherwise fail silently.
+        if !gotUpdate {
+            let n = emptyDrops[track, default: 0] + 1
+            emptyDrops[track] = n
+            if n >= Self.emptyDropLimit { problem(Self.emptyDropProblem) }
+        }
     }
 
     private func problem(_ message: String) {
@@ -190,6 +210,7 @@ public actor LiveTranscriber {
         }
         sessions = [:]
         finishing = []
+        updated = []
     }
 
     private func publish() {

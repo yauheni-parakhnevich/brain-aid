@@ -254,6 +254,58 @@ func liveTranscriberRobustnessTests() async {
         expectEqual(try item(sessions, 3).sent.count, 320_000, "pending capped at 10 s")
     }
 
+    await asyncSuite("LiveTranscriber reports sessions that never transcribe") {
+        let clock = FakeClock(t0)
+        let sessions = Collector<FakeSession>()
+        let problems = Collector<String>()
+        let lt = LiveTranscriber(
+            makeSession: { _ in let s = FakeSession(); sessions.add(s); return s },
+            clock: { clock.now }, onUtterances: { _ in }, onDelta: { _ in },
+            onProblem: { problems.add($0) })
+        await lt.handle(.event(started))
+        var t = 10.0
+        /// Opens a session on `track`, optionally sends an update, then drops it.
+        func dropSession(_ track: LiveTrack = .others, update: Bool = false) async throws {
+            t += 3                                          // past the 2 s retry delay
+            clock.set(t0.addingTimeInterval(t))
+            let before = sessions.items.count
+            await lt.handle(.audio(track, chunk))
+            expectEqual(sessions.items.count, before + 1, "session opened")
+            let s = try item(sessions, before)
+            if update {
+                s.cont.yield(.update(lines: [WLKLine(speaker: -2, text: "", start: 0, end: 1)], buffer: ""))
+            }
+            s.cont.finish()
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        try await dropSession()
+        try await dropSession()
+        try await dropSession(.you)                         // other track: counted separately
+        try await dropSession(update: true)                 // any update resets the count
+        try await dropSession()
+        try await dropSession()
+        expectEqual(problems.items, [], "fewer than 3 empty drops in a row")
+        try await dropSession()
+        expectEqual(problems.items.count, 1, "3 empty drops in a row reported")
+        try await dropSession()
+        try await dropSession()
+        try await dropSession()
+        expectEqual(problems.items.count, 1, "reported once")
+        expect(problems.items.first?.contains("WhisperLiveKit") == true)
+
+        // Sessions we end ourselves (recording stop) don't count.
+        await lt.resetBackoff()
+        for _ in 0..<3 {
+            await lt.handle(.event(started))
+            t += 3; clock.set(t0.addingTimeInterval(t))
+            await lt.handle(.audio(.you, chunk))
+            await lt.handle(.event(LiveEvent(event: "stopped", folder: "/r/x")))
+            try item(sessions, sessions.items.count - 1).cont.finish()
+            try await Task.sleep(nanoseconds: 100_000_000)
+        }
+        expectEqual(problems.items.count, 1, "expected ends not counted")
+    }
+
     await asyncSuite("LiveTranscriber both tracks") {
         let clock = FakeClock(t0)
         let sessions = Collector<(LiveTrack, FakeSession)>()
