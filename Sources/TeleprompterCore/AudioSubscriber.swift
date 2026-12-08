@@ -36,8 +36,11 @@ public final class AudioSubscriber: @unchecked Sendable {
     }
 
     public func stop() {
-        lock.lock(); running = false; let f = fd; lock.unlock()
-        if f >= 0 { shutdown(f, SHUT_RDWR) }
+        // Under the lock: the reader clears `fd` under it before closing, so
+        // this can never shut down a descriptor number that was reused.
+        lock.lock(); defer { lock.unlock() }
+        running = false
+        if fd >= 0 { shutdown(fd, SHUT_RDWR) }
     }
 
     private var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return running }
@@ -49,7 +52,10 @@ public final class AudioSubscriber: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: retryInterval)
                 continue
             }
-            lock.lock(); fd = f; lock.unlock()
+            lock.lock()
+            guard running else { lock.unlock(); close(f); break }   // stop() raced the connect
+            fd = f
+            lock.unlock()
             cont.yield(.connected)
             var decoder = LiveFrameDecoder()
             while isRunning {
@@ -59,8 +65,8 @@ public final class AudioSubscriber: @unchecked Sendable {
                 guard let items = try? decoder.feed(Data(buf[0..<n])) else { break }
                 items.forEach { cont.yield(.item($0)) }
             }
-            close(f)
             lock.lock(); fd = -1; lock.unlock()
+            close(f)
             cont.yield(.disconnected)
             if isRunning { Thread.sleep(forTimeInterval: retryInterval) }
         }

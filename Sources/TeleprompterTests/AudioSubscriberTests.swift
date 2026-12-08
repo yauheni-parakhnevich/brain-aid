@@ -46,6 +46,20 @@ func audioSubscriberTests() async {
         expect(await waitUntil { got.items.filter { $0 == .connected }.count == 2 }, "reconnected")
         if again >= 0 { close(again) }
 
+        // stop() while connected unblocks the reader and ends the stream.
+        let sub2 = AudioSubscriber(socketPath: path, retryInterval: 0.1)
+        let got2 = Collector<SubscriberEvent>()
+        let ended = Collector<Bool>()
+        let drain2 = Task { for await e in sub2.events { got2.add(e) }; ended.add(true) }
+        defer { drain2.cancel() }
+        sub2.start()
+        let c2 = acceptWithTimeout(server)
+        expect(await waitUntil { got2.items.contains(.connected) }, "second subscriber connected")
+        sub2.stop()
+        expect(await waitUntil { !ended.items.isEmpty }, "stream finished after stop")
+        expectEqual(got2.items.last, .disconnected)
+        if c2 >= 0 { close(c2) }
+
         // Over-long socket paths are rejected, not truncated.
         expect(UnixSocket.connect(path: "/tmp/" + String(repeating: "a", count: 120)) == nil, "long path")
     }
