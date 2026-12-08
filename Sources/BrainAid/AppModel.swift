@@ -194,9 +194,9 @@ extension AppModel {
         // States are delivered in order through one stream: a `.ready`
         // followed at once by `.running` (a pending auto call) must not swap.
         let (states, sink) = AsyncStream<SuggestionState>.makeStream()
-        suggester = Suggester(runner: ClaudeRunner(binary: config.claudeBinary, model: config.suggestionModel)) {
-            sink.yield($0)
-        }
+        suggester = Suggester(runner: ClaudeRunner(binary: config.claudeBinary, model: config.suggestionModel),
+                              onState: { sink.yield($0) },
+                              onRun: { [weak self] run in Task { @MainActor in self?.journal(run) } })
         Task { [weak self] in
             for await state in states { self?.suggestionChanged(state) }
         }
@@ -351,6 +351,21 @@ extension AppModel {
         let elapsed = recordingStartedAt.map { firedAt.timeIntervalSince($0) } ?? 0
         let entry = SuggestionLog.entry(trigger: t, suggestion: s, elapsed: elapsed)
         Task.detached { SuggestionLog.append(entry, folder: folder) }
+    }
+
+    /// Appends the call to the day's journal (see `SuggestionJournal`).
+    private func journal(_ run: SuggestionRun) {
+        let ctx = SuggestionJournal.Context(contextFolder: contextFolder, contextPrompt: contextPrompt,
+                                            model: config.suggestionModel, recordingFolder: recordingFolder,
+                                            recordingStartedAt: recordingStartedAt)
+        let line = SuggestionJournal.line(run, ctx)
+        Task.detached { SuggestionJournal.append(line, dir: SuggestionJournal.defaultDir, date: run.firedAt) }
+    }
+
+    func showJournal() {
+        let dir = SuggestionJournal.defaultDir
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(dir)
     }
 
     /// A context note outside the vault opens in its default app; anything

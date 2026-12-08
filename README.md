@@ -72,6 +72,21 @@ One call runs at a time. Questions asked meanwhile collapse into one follow-up c
 
 Every suggestion is appended to `suggestions.md` in the recording's folder, next to hearingaid's files, under a heading with the time since the recording started and the trigger (`Q: <question>` or `manual`). Linked facts carry an Obsidian `[[wikilink]]`. Suggestions that arrive after Stop still go to that recording.
 
+
+### Suggestion journal
+
+Every suggestion call is also appended to `~/Library/Application Support/brain-aid/journal/YYYY-MM-DD.jsonl`, one JSON object per line, whether or not a recording is running. **File → Show Suggestion Journal** opens the folder. A call cancelled by a newer Suggest is not logged; a failed one is, with its `error`. Each line holds:
+
+- `time` (when the trigger fired), `elapsed` (seconds since the current or last recording started) and `recordingFolder`;
+- `trigger` (`question` or `manual`) and `question`;
+- `contextFolder`, `contextPrompt` and `model`;
+- `waitSeconds` (queued behind another call) and `callSeconds` (search plus `claude`);
+- `transcript`: the conversation the model saw;
+- `notesShown`: notes whose text the model saw;
+- `answers`, `questions` and `facts` as shown, and `output`, the model's raw reply.
+
+For example, `jq -r 'select(.trigger=="question") | [.elapsed, .question, .answers[0]] | @tsv' journal/2026-12-08.jsonl`.
+
 ## Configuration
 
 Optional file: `~/Library/Application Support/brain-aid/config.json`. Every key is optional; a missing or empty file gives the defaults. Each key falls back to its default on its own, so one wrong value does not reset the others. A file that is not a JSON object is reported in the window, the app runs on defaults, and it never overwrites that file. The app writes `vaultPath` and `recentContexts` when you apply a context, keeping any other keys. The app was called Teleprompter: on first launch it moves an existing `~/Library/Application Support/teleprompter` folder to `brain-aid`, so your config and recent contexts carry over.

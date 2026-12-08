@@ -14,8 +14,10 @@ public struct SuggestionRequest: Equatable, Sendable {
     public var input: String
     /// Note paths the model was shown; only these may become links.
     public var allowedNotes: Set<String>
-    public init(system: String, input: String, allowedNotes: Set<String>) {
-        self.system = system; self.input = input; self.allowedNotes = allowedNotes
+    /// The conversation section of `input`, for the journal.
+    public var transcript: String
+    public init(system: String, input: String, allowedNotes: Set<String>, transcript: String = "") {
+        self.system = system; self.input = input; self.allowedNotes = allowedNotes; self.transcript = transcript
     }
 }
 
@@ -75,8 +77,8 @@ public enum PromptBuilder {
             parts.append("# Related notes from the knowledge base\n"
                          + related.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n"))
         }
-        parts.append("# Conversation (latest \(windowLabel(windowSeconds)))\n"
-                     + transcriptText(transcript, windowSeconds: windowSeconds))
+        let conversation = transcriptText(transcript, windowSeconds: windowSeconds)
+        parts.append("# Conversation (latest \(windowLabel(windowSeconds)))\n" + conversation)
         switch trigger {
         case .question(let q):
             parts.append("# Now\nThe other side just asked: \"\(q)\"\nGive answers to it, and leave \"questions\" empty.")
@@ -87,7 +89,8 @@ public enum PromptBuilder {
         }
         // Only notes whose text the model saw can become links.
         let allowed = Set(context.notes.map(\.path)).union(contextSnippets.map(\.path)).union(related.map(\.path))
-        return SuggestionRequest(system: system, input: parts.joined(separator: "\n\n"), allowedNotes: allowed)
+        return SuggestionRequest(system: system, input: parts.joined(separator: "\n\n"), allowedNotes: allowed,
+                                 transcript: conversation)
     }
 
     /// "5 min" for whole minutes, else exact seconds ("90 s").
