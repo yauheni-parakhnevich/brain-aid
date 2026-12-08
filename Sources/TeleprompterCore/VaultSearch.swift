@@ -46,8 +46,13 @@ public enum VaultSearch {
     /// rg searches `.` and runs with the vault as its working directory:
     /// rg matches globs against the path as given, so an exclude glob like
     /// `!Projects/Acme/**` only works on vault-relative paths.
+    /// Output is one line per match, `<path>\0<line>:<matched text>`: much
+    /// smaller and cheaper to parse than `--json`, which repeats whole lines.
+    /// `--max-count` is per file and counts lines, so it is generous: a rare
+    /// term below many lines of a common one must still be seen.
     public static func rgArguments(terms: [String], excludeFolder: String?) -> [String] {
-        var args = ["--json", "-i", "-F", "--max-count", "20", "--max-columns", "300",
+        var args = ["--only-matching", "--null", "--line-number", "--with-filename", "--no-heading",
+                    "--color", "never", "-i", "-F", "--max-count", "200", "--max-columns", "300",
                     "--glob", "*.md", "--glob", "!.obsidian/**"]
         if let ex = excludeFolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), !ex.isEmpty {
             args += ["--glob", "!\(escapeGlob(ex))/**"]
@@ -68,38 +73,77 @@ public enum VaultSearch {
 
     struct Match { var path: String; var line: Int; var terms: Set<String> }
 
-    /// Parses rg `--json` output; tolerates a truncated final line (timeout).
+    /// Parses rg's `<path>\0<line>:<match>` lines. An unterminated last line
+    /// (rg stopped at the timeout) is dropped: its match may be cut short.
     static func parseMatches(_ out: Data) -> [Match] {
-        String(decoding: out, as: UTF8.self).split(separator: "\n").compactMap { line in
-            guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
-                  obj["type"] as? String == "match",
-                  let data = obj["data"] as? [String: Any],
-                  let path = (data["path"] as? [String: Any])?["text"] as? String,
-                  let lineNo = data["line_number"] as? Int else { return nil }
-            let subs = (data["submatches"] as? [[String: Any]] ?? [])
-                .compactMap { ($0["match"] as? [String: Any])?["text"] as? String }
-                .map { $0.lowercased() }
-            return Match(path: path, line: lineNo, terms: Set(subs))
+        var bytes = out[...]
+        if let lastNewline = bytes.lastIndex(of: UInt8(ascii: "\n")) {
+            bytes = bytes[..<lastNewline]
+        } else {
+            return []
         }
+        var matches: [Match] = []
+        for line in bytes.split(separator: UInt8(ascii: "\n")) {
+            guard let nul = line.firstIndex(of: 0),
+                  let colon = line[nul...].firstIndex(of: UInt8(ascii: ":")),
+                  let lineNo = Int(String(decoding: line[line.index(after: nul)..<colon], as: UTF8.self))
+            else { continue }
+            let text = String(decoding: line[line.index(after: colon)...], as: UTF8.self).lowercased()
+            matches.append(Match(path: String(decoding: line[..<nul], as: UTF8.self), line: lineNo, terms: [text]))
+        }
+        return matches
     }
 
-    /// Lines around `line` (1-based), at most 800 characters.
-    static func snippet(file: String, line: Int, radius: Int = 3) -> String {
-        guard let text = try? String(contentsOfFile: file, encoding: .utf8) else { return "" }
-        let lines = text.components(separatedBy: "\n")
-        let lo = max(0, line - 1 - radius), hi = min(lines.count, line + radius)
-        guard lo < hi else { return "" }
-        return String(lines[lo..<hi].joined(separator: "\n").prefix(800))
+    /// The matched line (1-based `line`) plus context lines either side while
+    /// `budget` characters last. The matched line alone is capped at
+    /// `lineCap`, as a window around its first term. Non-UTF-8 text is decoded
+    /// lossily; `\r` is dropped.
+    static func snippet(file: String, line: Int, terms: Set<String> = [], radius: Int = 3,
+                        lineCap: Int = 300, budget: Int = 800) -> String {
+        guard let data = FileManager.default.contents(atPath: file) else { return "" }
+        let lines = String(decoding: data, as: UTF8.self)
+            .replacingOccurrences(of: "\r", with: "")
+            .components(separatedBy: "\n")
+        let i = line - 1
+        guard lines.indices.contains(i) else { return "" }
+        let match = window(lines[i], around: terms, cap: lineCap)
+        var parts = [match]
+        var used = match.count
+        var lo = i, hi = i
+        while lo > max(0, i - radius) || hi < min(lines.count - 1, i + radius) {
+            var grew = false
+            if lo > max(0, i - radius), used + 1 + lines[lo - 1].count <= budget {
+                lo -= 1; parts.insert(lines[lo], at: 0); used += 1 + lines[lo].count; grew = true
+            }
+            if hi < min(lines.count - 1, i + radius), used + 1 + lines[hi + 1].count <= budget {
+                hi += 1; parts.append(lines[hi]); used += 1 + lines[hi].count; grew = true
+            }
+            if !grew { break }
+        }
+        return parts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `text` if it fits in `cap`; else `cap` characters starting a little
+    /// before the first of `terms` (or the head if none occurs).
+    static func window(_ text: String, around terms: Set<String>, cap: Int) -> String {
+        guard text.count > cap else { return text }
+        let lower = text.lowercased()
+        let hit = terms.compactMap { lower.range(of: $0)?.lowerBound }.min()
+        // lowercased() can change lengths for a few scripts; fall back to the head.
+        guard let hit, lower.count == text.count else { return String(text.prefix(cap)) }
+        let offset = max(0, min(lower.distance(from: lower.startIndex, to: hit) - cap / 4, text.count - cap))
+        let from = text.index(text.startIndex, offsetBy: offset)
+        return String(text[from...].prefix(cap))
     }
 
     /// Top `limit` notes by distinct terms matched, each with a snippet around
-    /// its first match. rg is killed after `timeout`; whatever it printed by
-    /// then is used. Never throws: no rg or no terms → [].
+    /// its first match. rg is stopped after `timeout` (SIGTERM, then SIGKILL);
+    /// whatever it printed by then is used. Never throws: no rg or no terms → [].
     public static func search(terms: [String], vault: String, excludeFolder: String?,
                               rgBinary: String, timeout: TimeInterval = 1.5, limit: Int = 5) -> [VaultSnippet] {
         guard !terms.isEmpty, FileManager.default.isExecutableFile(atPath: rgBinary) else { return [] }
         let fm = FileManager.default
-        let outURL = fm.temporaryDirectory.appendingPathComponent("tp-rg-\(UUID().uuidString).json")
+        let outURL = fm.temporaryDirectory.appendingPathComponent("tp-rg-\(UUID().uuidString).out")
         fm.createFile(atPath: outURL.path, contents: nil)
         defer { try? fm.removeItem(at: outURL) }
         guard let out = try? FileHandle(forWritingTo: outURL) else { return [] }
@@ -109,33 +153,46 @@ public enum VaultSearch {
         p.currentDirectoryURL = URL(fileURLWithPath: vault)
         p.standardOutput = out
         p.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        p.terminationHandler = { _ in exited.signal() }
         do { try p.run() } catch { try? out.close(); return [] }
-        let deadline = Date().addingTimeInterval(timeout)
-        while p.isRunning && Date() < deadline { usleep(20_000) }
-        if p.isRunning { p.terminate() }
-        p.waitUntilExit()
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            p.terminate()
+            if exited.wait(timeout: .now() + 0.2) == .timedOut {
+                kill(p.processIdentifier, SIGKILL)
+                exited.wait()
+            }
+        }
         try? out.close()
 
-        let vaultURL = URL(fileURLWithPath: vault)
-        let root = vaultURL.resolvingSymlinksInPath().standardizedFileURL.path
-        func abs(_ path: String) -> String {
-            path.hasPrefix("/") ? path : vaultURL.appendingPathComponent(path).standardizedFileURL.path
+        // rg prints paths relative to `.`, as "./dir/note.md".
+        let root = URL(fileURLWithPath: vault).standardizedFileURL.path
+        var relCache: [String: String] = [:]
+        func rel(_ raw: String) -> String {
+            if let r = relCache[raw] { return r }
+            var r = raw
+            if r.hasPrefix("./") { r.removeFirst(2) }
+            else if r.hasPrefix(root + "/") { r.removeFirst(root.count + 1) }
+            relCache[raw] = r
+            return r
         }
-        func rel(_ path: String) -> String {
-            let a = URL(fileURLWithPath: abs(path)).resolvingSymlinksInPath().standardizedFileURL.path
-            return a.hasPrefix(root + "/") ? String(a.dropFirst(root.count + 1)) : path
-        }
-        var byFile: [String: (terms: Set<String>, first: Int, abs: String)] = [:]
+        var byFile: [String: (terms: Set<String>, first: Int, firstTerms: Set<String>)] = [:]
         for m in parseMatches((try? Data(contentsOf: outURL)) ?? Data()) {
             let key = rel(m.path)
-            var e = byFile[key] ?? ([], m.line, abs(m.path))
+            var e = byFile[key] ?? ([], m.line, m.terms)
             e.terms.formUnion(m.terms)
-            e.first = min(e.first, m.line)
+            if m.line < e.first { e.first = m.line; e.firstTerms = m.terms }
             byFile[key] = e
         }
-        return byFile
-            .sorted { $0.value.terms.count != $1.value.terms.count ? $0.value.terms.count > $1.value.terms.count : $0.key < $1.key }
-            .prefix(limit)
-            .map { key, e in VaultSnippet(path: key, score: e.terms.count, text: snippet(file: e.abs, line: e.first)) }
+        var hits: [VaultSnippet] = []
+        for (key, e) in byFile.sorted(by: {
+            $0.value.terms.count != $1.value.terms.count ? $0.value.terms.count > $1.value.terms.count : $0.key < $1.key
+        }) {
+            let text = snippet(file: root + "/" + key, line: e.first, terms: e.firstTerms)
+            if text.isEmpty { continue }
+            hits.append(VaultSnippet(path: key, score: e.terms.count, text: text))
+            if hits.count == limit { break }
+        }
+        return hits
     }
 }
