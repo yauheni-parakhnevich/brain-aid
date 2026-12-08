@@ -58,10 +58,18 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
         contextCapBytes = get(.contextCapBytes, d.contextCapBytes)
         transcriptWindowSeconds = get(.transcriptWindowSeconds, d.transcriptWindowSeconds)
         hotkey = get(.hotkey, d.hotkey)
-        recentContexts = get(.recentContexts, d.recentContexts)
+        // Element-wise: one bad entry is dropped, not the whole list.
+        recentContexts = get(.recentContexts, [Lossy<RecentContext>]()).compactMap(\.value)
+    }
+
+    /// Decodes to nil instead of failing.
+    private struct Lossy<T: Decodable>: Decodable {
+        var value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
     }
 
     public static func expand(_ path: String) -> String {
+        if path == "~" { return FileManager.default.homeDirectoryForCurrentUser.path }
         guard path.hasPrefix("~/") else { return path }
         return FileManager.default.homeDirectoryForCurrentUser.path + String(path.dropFirst(1))
     }
@@ -86,16 +94,23 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
     }
 
     /// The config, and an error when the file exists but cannot be used. A
-    /// missing file is not an error. On error the defaults are returned, and
+    /// missing file is not an error, nor is an empty or whitespace-only one.
+    /// On error the defaults are returned, and
     /// `save(to:)` will refuse to replace the file: show the error instead.
     public static func loadReporting(from url: URL = fileURL) -> (TeleprompterConfig, Error?) {
         guard FileManager.default.fileExists(atPath: url.path) else { return (.init(), nil) }
         do {
             let data = try Data(contentsOf: url)
+            if isBlank(data) { return (.init(), nil) }
             return (try JSONDecoder().decode(TeleprompterConfig.self, from: data), nil)
         } catch {
             return (.init(), FileError(path: url.path, reason: String(describing: error)))
         }
+    }
+
+    /// Empty or only JSON whitespace: treated like a missing file.
+    static func isBlank(_ data: Data) -> Bool {
+        data.allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
     }
 
     /// The config file, or the defaults when it is missing or unusable.
@@ -109,19 +124,24 @@ public struct TeleprompterConfig: Codable, Equatable, Sendable {
     }
 
     /// Writes config.json (pretty, sorted). Keys this version does not know
-    /// are kept from the existing file. An existing file that is not a JSON
-    /// object is left alone and an error returned. Errors are returned, not
-    /// thrown, so the UI can show them.
+    /// are kept from the existing file. A blank file is replaced. An existing
+    /// file that is not a JSON object is left alone and an error returned.
+    /// Errors are returned, not thrown, so the UI can show them.
     @discardableResult
     public func save(to url: URL = fileURL) -> Error? {
         do {
             var merged: [String: Any] = [:]
             if FileManager.default.fileExists(atPath: url.path) {
-                guard let old = try? JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any] else {
+                let existing = try? Data(contentsOf: url)
+                if let existing, Self.isBlank(existing) {
+                    // Nothing to keep.
+                } else if let existing,
+                          let old = try? JSONSerialization.jsonObject(with: existing) as? [String: Any] {
+                    merged = old
+                    for key in CodingKeys.allCases { merged.removeValue(forKey: key.stringValue) }
+                } else {
                     return FileError(path: url.path, reason: "not a JSON object; not overwritten")
                 }
-                merged = old
-                for key in CodingKeys.allCases { merged.removeValue(forKey: key.stringValue) }
             }
             let mine = try JSONSerialization.jsonObject(with: JSONEncoder().encode(self)) as? [String: Any] ?? [:]
             merged.merge(mine) { _, new in new }

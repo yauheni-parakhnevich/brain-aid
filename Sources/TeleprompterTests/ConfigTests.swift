@@ -17,6 +17,7 @@ func configTests() {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         expectEqual(TeleprompterConfig.expand("~/x"), home + "/x")
         expectEqual(TeleprompterConfig.expand("/abs"), "/abs")
+        expectEqual(TeleprompterConfig.expand("~"), home)
         expect(d.audioSocketPath.hasSuffix("/Library/Application Support/hearingaid/audio.sock"))
         expect(d.controlSocketPath.hasSuffix("/hearingaid/hearingaidd.sock"))
 
@@ -69,6 +70,25 @@ func configTests() {
         expectEqual(bad.wlkModel, "medium.en")
         expectEqual(bad.hotkey, "cmd+k")
         expectEqual(bad.recentContexts, [])
+
+        // One bad recent context is dropped alone; the others are kept.
+        try Data(#"{"recentContexts": [{"folder": "A", "prompt": "p"}, 5, {"folder": "B"}, {"folder": "C", "prompt": "q"}]}"#.utf8)
+            .write(to: url)
+        let (rc, rcErr) = TeleprompterConfig.loadReporting(from: url)
+        expect(rcErr == nil)
+        expectEqual(rc.recentContexts, [RecentContext(folder: "A", prompt: "p"), RecentContext(folder: "C", prompt: "q")])
+
+        // An empty or whitespace-only file is treated like a missing one.
+        for blank in ["", "  \n\t\n"] {
+            try Data(blank.utf8).write(to: url)
+            let (e, eErr) = TeleprompterConfig.loadReporting(from: url)
+            expectEqual(e, TeleprompterConfig())
+            expect(eErr == nil, "blank file \(blank.debugDescription) is not an error")
+            var s = e
+            s.wlkPort = 9200
+            expect(s.save(to: url) == nil, "save replaces a blank file")
+            expectEqual(TeleprompterConfig.loadReporting(from: url).0.wlkPort, 9200)
+        }
 
         // A file that does not parse is reported and never overwritten.
         let broken = Data(#"{"wlkPort": 9000,,}"#.utf8)
