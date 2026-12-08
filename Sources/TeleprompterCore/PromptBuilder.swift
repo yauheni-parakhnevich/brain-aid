@@ -52,18 +52,27 @@ public enum PromptBuilder {
         if !context.notes.isEmpty {
             parts.append("# Context notes\n" + context.notes.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n"))
         }
-        if !snippets.isEmpty {
+        // A context note that search also found is shown once, in full.
+        let contextPaths = Set(context.notes.map(\.path))
+        let related = snippets.filter { !contextPaths.contains($0.path) }
+        if !related.isEmpty {
             parts.append("# Related notes from the knowledge base\n"
-                         + snippets.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n"))
+                         + related.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n"))
         }
-        parts.append("# Conversation (latest \(Int(windowSeconds / 60)) min)\n"
+        parts.append("# Conversation (latest \(windowLabel(windowSeconds)))\n"
                      + transcriptText(transcript, windowSeconds: windowSeconds))
         switch trigger {
         case .question(let q): parts.append("# Now\nThe other side just asked: \"\(q)\"")
         case .manual: parts.append("# Now\nNo question was detected; the user asked for help with what is most useful at this point.")
         }
-        let allowed = Set(context.notes.map(\.path)).union(snippets.map(\.path))
+        let allowed = contextPaths.union(related.map(\.path))
         return SuggestionRequest(system: system, input: parts.joined(separator: "\n\n"), allowedNotes: allowed)
+    }
+
+    /// "5 min" for whole minutes, else exact seconds ("90 s").
+    static func windowLabel(_ seconds: Double) -> String {
+        let s = max(0, Int(seconds.rounded()))
+        return s >= 60 && s % 60 == 0 ? "\(s / 60) min" : "\(s) s"
     }
 
     /// Turns within `windowSeconds` of the latest utterance end, labelled.

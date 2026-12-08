@@ -29,6 +29,33 @@ func suggestionPromptTests() {
         let manual = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: .empty,
                                          snippets: [], transcript: [], windowSeconds: 300)
         expect(manual.input.contains("No question was detected"), "manual trigger wording")
+        expect(r.input.contains("# Conversation (latest 5 min)\n"), "300 s window label")
+
+        // The window label never truncates to a wrong number of minutes.
+        func label(_ w: Double) -> String {
+            let i = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: .empty, snippets: [],
+                                        transcript: [], windowSeconds: w).input
+            return i.components(separatedBy: "\n").first { $0.hasPrefix("# Conversation (") } ?? ""
+        }
+        expectEqual(label(90), "# Conversation (latest 90 s)")
+        expectEqual(label(30), "# Conversation (latest 30 s)")
+        expectEqual(label(120), "# Conversation (latest 2 min)")
+
+        // A note both in the context and among the search hits appears once,
+        // as the context copy; an emptied snippet list drops its header.
+        let dup = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: ctx,
+                                      snippets: [VaultSnippet(path: "Projects/Acme/a.md", score: 3, text: "Alpha snippet"),
+                                                 VaultSnippet(path: "Tech/kafka.md", score: 2, text: "Kafka snip")],
+                                      transcript: [], windowSeconds: 300)
+        expectEqual(dup.input.components(separatedBy: "## Projects/Acme/a.md").count - 1, 1, "deduped")
+        expect(dup.input.contains("## Projects/Acme/a.md\nAlpha facts"), "context copy kept")
+        expect(!dup.input.contains("Alpha snippet"))
+        expect(dup.input.contains("## Tech/kafka.md\nKafka snip"))
+        expectEqual(dup.allowedNotes, ["Projects/Acme/a.md", "Tech/kafka.md"])
+        let onlyDup = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: ctx,
+                                          snippets: [VaultSnippet(path: "Projects/Acme/a.md", score: 3, text: "x")],
+                                          transcript: [], windowSeconds: 300)
+        expect(!onlyDup.input.contains("# Related notes"), "no empty snippets section")
     }
 
     suite("SuggestionParser") {
