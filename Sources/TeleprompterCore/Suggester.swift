@@ -32,6 +32,16 @@ public actor Suggester {
         }
     }
 
+    /// Stops the running call (its result is discarded), drops any pending
+    /// request and reports `.idle`. For shutdown and a new recording.
+    public func cancel() {
+        generation += 1                              // a late finish of the old task is ignored
+        task?.cancel()
+        task = nil
+        pending = nil
+        onState(.idle)
+    }
+
     private func start(_ trigger: SuggestionTrigger, _ build: @escaping Build) {
         generation += 1
         let gen = generation
@@ -55,7 +65,7 @@ public actor Suggester {
     }
 
     private func finished(_ gen: Int, _ state: SuggestionState?) {
-        guard gen == generation else { return }      // superseded by a manual request
+        guard gen == generation else { return }      // superseded by a manual request or cancel()
         task = nil
         if let state { onState(state) }
         if let (t, b) = pending {

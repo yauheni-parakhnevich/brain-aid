@@ -69,6 +69,27 @@ func suggesterTests() async {
         expect(!states.items.contains { if case .failed = $0 { return true }; return false },
                "a pre-empted call is not reported as a failure")
 
+        // cancel(): stops the running call, drops pending, shows idle, and
+        // the next question starts right away.
+        await s.request(.question("q6"), build: req("r6"))
+        expect(await waitUntil { runner.waiting == 1 })
+        await s.request(.question("q7"), build: req("r7"))
+        let cancelledBefore = runner.cancelled
+        await s.cancel()
+        expect(await waitUntil { runner.cancelled == cancelledBefore + 1 && runner.waiting == 0 }, "running call cancelled")
+        expectEqual(states.items.last, .idle)
+        await s.request(.question("q8"), build: req("r8"))
+        expect(await waitUntil { runner.waiting == 1 }, "next question starts, not queued behind the cancelled one")
+        expectEqual(runner.inputs.suffix(2), ["r6", "r8"], "pending q7 dropped")
+        runner.release(json)
+        expect(await waitUntil {
+            if case .ready(_, .question("q8"), _) = states.items.last { return true }; return false
+        })
+        try await Task.sleep(nanoseconds: 100_000_000)
+        expect(!runner.inputs.contains("r7"), "pending never ran")
+        await s.cancel()
+        expectEqual(states.items.last, .idle, "cancel when idle just reports idle")
+
         // Failures surface as .failed.
         final class Failing: SuggestionRunner { func run(_ r: SuggestionRequest) async throws -> String { throw SuggesterError.timedOut } }
         let f = Collector<SuggestionState>()
