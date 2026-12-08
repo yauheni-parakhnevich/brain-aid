@@ -81,7 +81,7 @@ func suggesterTests() async {
         let entry = SuggestionLog.entry(trigger: .question("How big?"),
                                         suggestion: Suggestion(answers: ["Three brokers."], questions: ["Who owns it?"],
                                                                facts: [Fact(text: "Kafka 3.6", note: "Tech/kafka.md")]),
-                                        at: Date(timeIntervalSince1970: 1_796_720_400), elapsed: 125)
+                                        elapsed: 125)
         expect(entry.hasPrefix("## [00:02:05] Q: How big?\n"), entry)
         expect(entry.contains("**Answers**\n- Three brokers.\n"))
         expect(entry.contains("**Ask**\n- Who owns it?\n"))
@@ -95,5 +95,28 @@ func suggesterTests() async {
         let text = try String(contentsOf: dir.appendingPathComponent("suggestions.md"), encoding: .utf8)
         expect(text.hasPrefix("# Suggestions\n"), "header written once")
         expectEqual(text.components(separatedBy: "## [00:02:05]").count - 1, 2)
+
+        // Multi-line items stay one list item.
+        let multi = SuggestionLog.entry(trigger: .question("Why\nnow?"),
+                                        suggestion: Suggestion(answers: ["line1\nline2\r\nline3"], questions: [],
+                                                               facts: [Fact(text: "a\n\nb", note: nil)]),
+                                        elapsed: 3725)
+        expect(multi.hasPrefix("## [01:02:05] Q: Why now?\n"), multi)
+        expect(multi.contains("- line1 line2 line3\n"), multi)
+        expect(multi.contains("- a b\n"), multi)
+
+        // Concurrent first appends: one header, first, and every entry.
+        let dir2 = FileManager.default.temporaryDirectory.appendingPathComponent("tplog-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir2, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir2) }
+        let folder2 = dir2.path
+        DispatchQueue.concurrentPerform(iterations: 16) { i in
+            SuggestionLog.append("## entry \(i)\n\n", folder: folder2)
+        }
+        let text2 = try String(contentsOf: dir2.appendingPathComponent("suggestions.md"), encoding: .utf8)
+        expect(text2.hasPrefix("# Suggestions\n\n## entry "), "header first")
+        expectEqual(text2.components(separatedBy: "# Suggestions").count - 1, 1, "one header")
+        expectEqual(text2.components(separatedBy: "## entry ").count - 1, 16, "no entry lost")
+        expectEqual(try FileManager.default.contentsOfDirectory(atPath: folder2), ["suggestions.md"], "no temp files left")
     }
 }
