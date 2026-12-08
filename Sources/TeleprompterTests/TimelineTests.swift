@@ -38,4 +38,11 @@ func timelineTests() {
         expectEqual(after.first?.time, before.first?.time, "first sentence time is stable")
         expectEqual(after.last?.time, 2, "appended sentence starts at the previous end")
     }
+
+    suite("Timeline trims newlines") {
+        expectEqual(Timeline.sentences("One.\nTwo.\n"), ["One.", "Two."])
+        let turns = Timeline.turns([Utterance(track: .you, start: 0, end: 2, text: "Done.\nNext",
+                                              marks: [TextMark(offset: 0, time: 0), TextMark(offset: 6, time: 1)])])
+        expectEqual(turns.map(\.text), ["Done. Next"])
+    }
 }

@@ -41,4 +41,57 @@ func trackTranscriptTests() {
         expectEqual(t.utterances.map(\.text), ["Um, can you hear me?", "Next one.", "Back."])
         expectEqual(t.utterances.last?.start, 100.5)
     }
+
+    suite("TrackTranscript revision keeps mark at the common prefix") {
+        var t = TrackTranscript(track: .others)
+        t.beginSession(anchor: 0)
+        _ = t.apply([WLKLine(speaker: 1, text: " Is it done", start: 0.5, end: 2)])
+        _ = t.apply([WLKLine(speaker: 1, text: " Is it done. Ship it", start: 0.5, end: 4)])
+        expectEqual(t.utterances.first?.marks, [TextMark(offset: 0, time: 0.5), TextMark(offset: 10, time: 2)])
+        // WLK revises the punctuation: common prefix is exactly 10 characters.
+        let d = t.apply([WLKLine(speaker: 1, text: " Is it done? Ship it", start: 0.5, end: 4)])
+        expectEqual(d, [])
+        expectEqual(t.utterances.first?.marks, [TextMark(offset: 0, time: 0.5), TextMark(offset: 10, time: 2)],
+                    "mark at the common prefix survives")
+        let turns = Timeline.turns(t.utterances + [Utterance(track: .you, start: 1, end: 1.5, text: "Nearly.")])
+        expectEqual(turns.map(\.text), ["Is it done?", "Nearly.", "Ship it"])
+        expectEqual(turns.last?.time, 2, "second sentence keeps its time")
+    }
+
+    suite("TrackTranscript ignores shrinking updates") {
+        var t = TrackTranscript(track: .you)
+        t.beginSession(anchor: 0)
+        let full = [WLKLine(speaker: 1, text: " One", start: 0.5, end: 1),
+                    WLKLine(speaker: 1, text: " Two three", start: 2, end: 3)]
+        _ = t.apply([WLKLine(speaker: 1, text: " One", start: 0.5, end: 1),
+                     WLKLine(speaker: 1, text: " Two", start: 2, end: 2.5)])
+        var d = t.apply(full)
+        expectEqual(d.map(\.text), [" three"])
+        let marks = t.utterances.map(\.marks)
+        d = t.apply([])
+        expectEqual(d, [], "empty list ignored")
+        expectEqual(t.utterances.map(\.text), ["One", "Two three"], "state kept")
+        d = t.apply([WLKLine(speaker: 1, text: " One", start: 0.5, end: 1)])
+        expectEqual(d, [], "shorter list ignored")
+        d = t.apply(full)
+        expectEqual(d, [], "no duplicate delta after a short update")
+        expectEqual(t.utterances.map(\.marks), marks, "marks unchanged")
+    }
+
+    suite("TrackTranscript leading silence entry") {
+        var t = TrackTranscript(track: .others)
+        t.beginSession(anchor: 10)
+        let silence = WLKLine(speaker: -2, text: "", start: 0, end: 0.5)
+        var d = t.apply([silence, WLKLine(speaker: 1, text: " Hello", start: 0.5, end: 1)])
+        expectEqual(d.map(\.text), ["Hello"])
+        d = t.apply([WLKLine(speaker: 1, text: " Hello there", start: 0.5, end: 2)])
+        expectEqual(d.map(\.text), [" there"], "silence gone: still an extension")
+        d = t.apply([silence, WLKLine(speaker: 1, text: " Hello there", start: 0.5, end: 2),
+                     WLKLine(speaker: -2, text: "", start: 2, end: 3),
+                     WLKLine(speaker: 1, text: " Again", start: 3, end: 4)])
+        expectEqual(d.map(\.text), ["Again"], "silence back: no duplicate")
+        expectEqual(t.utterances.map(\.text), ["Hello there", "Again"])
+        expectEqual(t.utterances.first?.marks, [TextMark(offset: 0, time: 10.5), TextMark(offset: 5, time: 11)])
+        expectEqual(t.utterances.last?.start, 13)
+    }
 }

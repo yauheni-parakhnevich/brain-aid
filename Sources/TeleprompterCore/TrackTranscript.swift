@@ -70,6 +70,9 @@ public struct TrackTranscript: Sendable {
             .map { line, text in
                 Utterance(track: track, start: anchor + line.start, end: anchor + line.end, text: text)
             }
+        // WLK resends the full list, so a shorter one mid-session is not a
+        // real shrink; applying it would wipe marks and re-emit text later.
+        guard next.count >= current.count else { return [] }
         var deltas: [TextDelta] = []
         var updated: [Utterance] = []
         for (i, var u) in next.enumerated() {
@@ -88,7 +91,7 @@ public struct TrackTranscript: Sendable {
                 }
             } else {                                             // revised, not extended
                 let common = zip(u.text, old.text).prefix { $0 == $1 }.count
-                let kept = old.marks.filter { $0.offset < common }
+                let kept = old.marks.filter { $0.offset <= common }
                 u.marks = kept.isEmpty ? [TextMark(offset: 0, time: u.start)] : kept
             }
             updated.append(u)

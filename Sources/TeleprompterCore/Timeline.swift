@@ -21,12 +21,12 @@ public enum Timeline {
             cur.append(c)
             let atBoundary = ".?!".contains(c) && (i + 1 == chars.count || chars[i + 1].isWhitespace)
             if atBoundary {
-                let s = cur.trimmingCharacters(in: .whitespaces)
+                let s = cur.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !s.isEmpty { out.append(s) }
                 cur = ""
             }
         }
-        let rest = cur.trimmingCharacters(in: .whitespaces)
+        let rest = cur.trimmingCharacters(in: .whitespacesAndNewlines)
         if !rest.isEmpty { out.append(rest) }
         return out
     }
