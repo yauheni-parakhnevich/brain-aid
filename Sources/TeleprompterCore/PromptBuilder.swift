@@ -14,6 +14,9 @@ public struct SuggestionRequest: Equatable, Sendable {
     public var input: String
     /// Note paths the model was shown; only these may become links.
     public var allowedNotes: Set<String>
+    public init(system: String, input: String, allowedNotes: Set<String>) {
+        self.system = system; self.input = input; self.allowedNotes = allowedNotes
+    }
 }
 
 public enum PromptBuilder {
