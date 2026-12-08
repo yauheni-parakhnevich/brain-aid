@@ -124,12 +124,13 @@ func wlkServiceTests() async {
         let dir = NSTemporaryDirectory() + "twlke-\(getpid())"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
+        // Port 0: the OS picks a free one, so overlapping test runs don't clash.
+        guard let server = FakeHTTPServer(port: 0) else { expect(false, "listen"); return }
         var c = TeleprompterConfig()
-        c.wlkPort = 59873
+        c.wlkPort = Int(server.port)
         c.wlkBinary = fakeBinary(dir, "wlk", "while :; do sleep 1; done")
         let log = URL(fileURLWithPath: dir + "/wlk.log")
         let pidFile = URL(fileURLWithPath: dir + "/wlk.pid")
-        guard let server = FakeHTTPServer(port: UInt16(c.wlkPort)) else { expect(false, "listen"); return }
         let states = Collector<WLKState>()
         let s = WLKService(config: c, logURL: log, pidFile: pidFile, externalPollInterval: 0.2,
                            restartDelay: { _ in 0.1 }) { states.add($0) }
@@ -168,6 +169,8 @@ private func readPid(_ url: URL) -> pid_t? {
 /// Answers every HTTP request on 127.0.0.1:port with 200.
 final class FakeHTTPServer: @unchecked Sendable {
     private let fd: Int32
+    /// The bound port (the OS-assigned one when initialised with 0).
+    let port: UInt16
 
     init?(port: UInt16) {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
@@ -182,6 +185,13 @@ final class FakeHTTPServer: @unchecked Sendable {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
         guard ok == 0, listen(fd, 8) == 0 else { Darwin.close(fd); return nil }
+        var bound = sockaddr_in()
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let named = withUnsafeMutablePointer(to: &bound) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &len) }
+        }
+        guard named == 0 else { Darwin.close(fd); return nil }
+        self.port = UInt16(bigEndian: bound.sin_port)
         self.fd = fd
         let t = Thread {
             while true {
