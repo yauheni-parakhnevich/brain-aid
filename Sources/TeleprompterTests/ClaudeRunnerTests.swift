@@ -46,6 +46,45 @@ func claudeRunnerTests() async {
         if case .failure(let e as SuggesterError) = await early.result { expectEqual(e, .cancelled) }
         else { expect(false, "cancelled early") }
 
+        // A stop from the timer after a normal exit is not a timeout.
+        let done = Process()
+        done.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        let doneBox = ProcessBox(done)
+        try doneBox.launch()
+        done.waitUntilExit()
+        doneBox.stop(timedOut: true)
+        expect(!doneBox.timedOut, "process had already exited: not timed out")
+
+        // A timeout that arrives before launch terminates it right after, and counts.
+        let early2 = Process()
+        early2.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        early2.arguments = ["30"]
+        let earlyBox = ProcessBox(early2)
+        earlyBox.stop(timedOut: true)
+        try earlyBox.launch()
+        early2.waitUntilExit()
+        expect(earlyBox.timedOut, "terminated at launch: timed out")
+        expectEqual(early2.terminationReason, .uncaughtSignal)
+
+        // A cancel stop is never a timeout.
+        let cancelled = Process()
+        cancelled.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        cancelled.arguments = ["30"]
+        let cancelBox = ProcessBox(cancelled)
+        try cancelBox.launch()
+        cancelBox.stop(timedOut: false)
+        cancelBox.stop(timedOut: true)
+        cancelled.waitUntilExit()
+        expect(!cancelBox.timedOut, "cancel first, then timer")
+
+        // Fast normal exits under a short timeout never report a timeout.
+        let quick = try script("echo fast")
+        defer { try? FileManager.default.removeItem(atPath: quick) }
+        for _ in 0..<5 {
+            let o = try await ClaudeRunner(binary: quick, model: "m", timeout: 5).run(req)
+            expectEqual(o.trimmingCharacters(in: .whitespacesAndNewlines), "fast")
+        }
+
         // Missing binary.
         do { _ = try await ClaudeRunner(binary: "/nope/claude", model: "m").run(req); expect(false, "missing") }
         catch let e as SuggesterError { expectEqual(e, .claudeMissing("/nope/claude")) }

@@ -75,6 +75,8 @@ public final class ClaudeRunner: SuggestionRunner, @unchecked Sendable {
         } onCancel: {
             box.stop(timedOut: false)
         }
+        // The process has exited; a timer firing now must not mark it timed out.
+        timer.cancel()
         if Task.isCancelled { throw SuggesterError.cancelled }
         if box.timedOut { throw SuggesterError.timedOut }
         func tail(_ url: URL) -> String {
@@ -91,31 +93,39 @@ public final class ClaudeRunner: SuggestionRunner, @unchecked Sendable {
 
 /// Process isn't Sendable; the timer and cancel handler only call `stop`.
 /// A stop that arrives before launch is remembered and applied right after
-/// it (`terminate()` on a process that hasn't launched raises).
-private final class ProcessBox: @unchecked Sendable {
+/// it (`terminate()` on a process that hasn't launched raises). `timedOut`
+/// is set only when a timeout stop actually terminates a running process,
+/// so a timer firing after a normal exit doesn't turn it into a timeout.
+package final class ProcessBox: @unchecked Sendable {
     private let process: Process
     private let lock = NSLock()
     private var launched = false
-    private var stopRequested = false
+    private var stopRequest: Bool?              // nil: none; else whether it was a timeout
     private var _timedOut = false
-    init(_ p: Process) { process = p }
+    package init(_ p: Process) { process = p }
 
-    var timedOut: Bool { lock.withLock { _timedOut } }
+    package var timedOut: Bool { lock.withLock { _timedOut } }
 
-    func launch() throws {
+    package func launch() throws {
         try lock.withLock {
             try process.run()
             launched = true
-            if stopRequested { process.terminate() }
+            if let timedOut = stopRequest { terminate(timedOut: timedOut) }
         }
     }
 
-    func stop(timedOut: Bool) {
+    package func stop(timedOut: Bool) {
         lock.withLock {
-            guard !stopRequested else { return }
-            stopRequested = true
-            if timedOut { _timedOut = true }
-            if launched && process.isRunning { process.terminate() }
+            guard stopRequest == nil else { return }
+            stopRequest = timedOut
+            if launched { terminate(timedOut: timedOut) }
         }
+    }
+
+    /// Caller holds the lock.
+    private func terminate(timedOut: Bool) {
+        guard process.isRunning else { return }
+        process.terminate()
+        if timedOut { _timedOut = true }
     }
 }
