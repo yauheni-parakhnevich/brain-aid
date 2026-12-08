@@ -74,7 +74,7 @@ public struct ContextBundle: Equatable, Sendable {
 
     /// In search mode, the folder's best `limit` matches for `terms`, keyed
     /// like its notes; [] when the folder is sent whole.
-    public func search(terms: [String], rgBinary: String, limit: Int = 6) -> [VaultSnippet] {
+    public func search(terms: [String], rgBinary: String, limit: Int = 10) -> [VaultSnippet] {
         guard searched else { return [] }
         let keys = Dictionary(files.map { ($0.relative, $0.path) }, uniquingKeysWith: { a, _ in a })
         // Over-fetch: hits that are not context notes (e.g. `_prompt.md`) are dropped.

@@ -52,7 +52,7 @@ Click an answer, a question or a fact without a link to copy it. A fact with a l
 Click **Context…**:
 
 - **Vault**: one of the vaults Obsidian knows. By default, the one open in Obsidian, else the most recently used one; `vaultPath` in the config overrides that.
-- **Folder**: the notes for this conversation, sent in full when they add up to at most `contextCapBytes`. A larger folder is searched for each question instead, like the vault: the call lists every note and adds up to 6 matching excerpts. It can be anywhere on disk. Inside the vault, it holds `.md` notes, is stored vault-relative and is left out of vault search, since it is sent or searched on its own. Outside the vault, `.md`, `.markdown` and `.txt` files are read, and build and dependency folders (`node_modules`, `build`, `dist`, …) are skipped. The vault root itself is refused: the vault is searched anyway.
+- **Folder**: the notes for this conversation, sent in full when they add up to at most `contextCapBytes`. A larger folder is searched for each question instead, like the vault: the call lists every note and adds up to 10 matching excerpts. It can be anywhere on disk. Inside the vault, it holds `.md` notes, is stored vault-relative and is left out of vault search, since it is sent or searched on its own. Outside the vault, `.md`, `.markdown` and `.txt` files are read, and build and dependency folders (`node_modules`, `build`, `dist`, …) are skipped. The vault root itself is refused: the vault is searched anyway.
 - **Prompt**: what you want from the conversation. A `_prompt.md` at the folder's root fills an empty prompt.
 
 **Apply** loads the folder and remembers it under **Recent** (up to five). The most recent context is loaded again at launch.
@@ -116,7 +116,7 @@ Optional env vars: `TELEPROMPTER_INTEGRATION_SECONDS` (default 25) and `TELEPROM
 
 Audio and transcription stay on this machine: audio goes from hearingaid over a local Unix socket to WLK on 127.0.0.1.
 
-Suggestions do send data to Anthropic, through `claude -p`: the transcript window (`transcriptWindowSeconds`, 5 minutes by default), the context folder's notes (whole up to `contextCapBytes`, else their paths and up to 6 excerpts), your prompt, and up to 5 short vault snippets. `claude` runs with no tools, no MCP servers and none of your hooks or plugins. Audio and the vault as a whole are never sent. Automatic suggestions run whenever the other side asks a question, so any call the app transcribes can be sent this way.
+Suggestions do send data to Anthropic, through `claude -p`: the transcript window (`transcriptWindowSeconds`, 5 minutes by default), the context folder's notes (whole up to `contextCapBytes`, else their paths and up to 10 excerpts), your prompt, and up to 5 short vault snippets. `claude` runs with no tools, no MCP servers and none of your hooks or plugins. Audio and the vault as a whole are never sent. Automatic suggestions run whenever the other side asks a question, so any call the app transcribes can be sent this way.
 
 ## More
 

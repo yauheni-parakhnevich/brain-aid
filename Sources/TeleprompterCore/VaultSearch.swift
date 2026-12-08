@@ -57,7 +57,8 @@ public enum VaultSearch {
     public static func rgArguments(terms: [String], excludeFolder: String?, globs: [String] = vaultGlobs,
                                    noIgnore: Bool = false) -> [String] {
         var args = ["--only-matching", "--null", "--line-number", "--with-filename", "--no-heading",
-                    "--color", "never", "-i", "-F", "--max-count", "200", "--max-columns", "300"]
+                    "--color", "never", "-i", "-F", "--max-count", "200", "--max-columns", "300",
+                    "--glob-case-insensitive"]   // "*.md" also matches "Note.MD", as loading does
         if noIgnore { args.append("--no-ignore") }
         for g in globs { args += ["--glob", g] }
         if let ex = excludeFolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), !ex.isEmpty {
@@ -143,7 +144,7 @@ public enum VaultSearch {
         return String(text[from...].prefix(cap))
     }
 
-    /// Top `limit` notes by distinct terms matched, each with a snippet around
+    /// Top `limit` notes by distinct terms matched (then by matches), each with a snippet around
     /// its first match. rg is stopped after `timeout` (SIGTERM, then SIGKILL);
     /// whatever it printed by then is used. Never throws: no rg or no terms → [].
     public static func search(terms: [String], vault: String, excludeFolder: String?,
@@ -186,17 +187,22 @@ public enum VaultSearch {
             relCache[raw] = r
             return r
         }
-        var byFile: [String: (terms: Set<String>, first: Int, firstTerms: Set<String>)] = [:]
+        var byFile: [String: (terms: Set<String>, hits: Int, first: Int, firstTerms: Set<String>)] = [:]
         for m in parseMatches((try? Data(contentsOf: outURL)) ?? Data()) {
             let key = rel(m.path)
-            var e = byFile[key] ?? ([], m.line, m.terms)
+            var e = byFile[key] ?? ([], 0, m.line, m.terms)
             e.terms.formUnion(m.terms)
+            e.hits += 1
             if m.line < e.first { e.first = m.line; e.firstTerms = m.terms }
             byFile[key] = e
         }
         var hits: [VaultSnippet] = []
-        for (key, e) in byFile.sorted(by: {
-            $0.value.terms.count != $1.value.terms.count ? $0.value.terms.count > $1.value.terms.count : $0.key < $1.key
+        // Distinct terms first; then more matches, so near-identical notes
+        // that tie on terms don't win by path order alone.
+        for (key, e) in byFile.sorted(by: { a, b in
+            if a.value.terms.count != b.value.terms.count { return a.value.terms.count > b.value.terms.count }
+            if a.value.hits != b.value.hits { return a.value.hits > b.value.hits }
+            return a.key < b.key
         }) {
             let text = snippet(file: root + "/" + key, line: e.first, terms: e.firstTerms)
             if text.isEmpty { continue }

@@ -147,10 +147,11 @@ func contextStoreTests() {
                                           vaultRoot: vault, capBytes: 10_000)
         expectEqual(whole.search(terms: ["kafka"], rgBinary: rg), [])
 
-        // Outside: same files as load reads, even ones .gitignore hides.
+        // Outside: same files as load reads, even ones ignore files hide.
         let outer = try makeVault([
-            "Client X/.gitignore": "ignored.md\n",
-            "Client X/ignored.md": "kafka ignored by git",
+            "Client X/.ignore": "private/\n",
+            "Client X/private/p.md": "kafka in an ignored folder",
+            "Client X/UPPER.MD": "kafka shouting",
             "Client X/notes.txt": "kafka in text",
             "Client X/code.swift": "kafka in code",
             "Client X/node_modules/x.md": "kafka dependency",
@@ -159,8 +160,9 @@ func contextStoreTests() {
         defer { try? FileManager.default.removeItem(at: outer) }
         let out = try ContextStore.load(folder: outer.appendingPathComponent("Client X"), vaultRoot: vault, capBytes: 5)
         expectEqual(out.searched, true)
-        expectEqual(out.files.map(\.path), ["Client X/ignored.md", "Client X/notes.txt"])
-        expectEqual(out.search(terms: ["kafka"], rgBinary: rg).map(\.path), ["Client X/ignored.md", "Client X/notes.txt"])
+        expectEqual(out.files.map(\.path), ["Client X/UPPER.MD", "Client X/notes.txt", "Client X/private/p.md"])
+        expectEqual(out.search(terms: ["kafka"], rgBinary: rg).map(\.path).sorted(),
+                    ["Client X/UPPER.MD", "Client X/notes.txt", "Client X/private/p.md"])
     }
 
     suite("ContextStore symlinks") {
