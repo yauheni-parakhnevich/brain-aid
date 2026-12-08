@@ -4,4 +4,5 @@ import TeleprompterCore
 configTests()
 liveFrameTests()
 wlkMessageTests()
+trackTranscriptTests()
 finishTests()
