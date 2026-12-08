@@ -142,12 +142,8 @@ public final class WLKService: @unchecked Sendable {
         p.executableURL = URL(fileURLWithPath: binary)
         let args = Self.arguments(config)
         p.arguments = args
-        if !FileManager.default.fileExists(atPath: logFile.path) {
-            FileManager.default.createFile(atPath: logFile.path, contents: nil)
-        }
         var logHandle: FileHandle?
-        if let log = try? FileHandle(forWritingTo: logFile) {
-            _ = try? log.seekToEnd()
+        if let log = openLog() {
             let line = "--- launch \(ISO8601DateFormatter().string(from: Date())) \(binary) \(args.joined(separator: " "))\n"
             try? log.write(contentsOf: Data(line.utf8))
             p.standardOutput = log
@@ -213,10 +209,17 @@ public final class WLKService: @unchecked Sendable {
     }
 
     private func log(_ line: String) {
-        guard let h = try? FileHandle(forWritingTo: logFile) else { return }
-        _ = try? h.seekToEnd()
+        guard let h = openLog() else { return }
         try? h.write(contentsOf: Data(line.utf8))
         try? h.close()
+    }
+
+    /// O_APPEND, not seek-to-end: a child (or an orphan from an earlier run)
+    /// writes to the same file through its own descriptor, and a fixed
+    /// offset would overwrite its lines or ours.
+    private func openLog() -> FileHandle? {
+        let fd = open(logFile.path, O_WRONLY | O_APPEND | O_CREAT, 0o644)
+        return fd < 0 ? nil : FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
     /// Blocking: GET / with `timeout`. Runs on `queue`, never the main actor.
