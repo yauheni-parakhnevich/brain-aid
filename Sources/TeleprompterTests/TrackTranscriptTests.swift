@@ -26,11 +26,12 @@ func trackTranscriptTests() {
         expectEqual(t.utterances.count, 2)
         expectEqual(t.utterances.first?.marks.count, 2, "unchanged line keeps its marks")
 
-        // A revision (not a prefix extension) updates text but emits no delta;
+        // A revision (not a prefix extension) updates text and emits a delta
+        // that replaces the text after the common prefix ("Next" → 1 char);
         // marks past the common prefix are dropped.
         d = t.apply([WLKLine(speaker: 1, text: " Um, can you hear me?", start: 0.5, end: 3.0),
                      WLKLine(speaker: 1, text: " Next one.", start: 40, end: 41.5)])
-        expectEqual(d, [])
+        expectEqual(d, [TextDelta(track: .others, text: " one.", at: 46.5, replaced: 1)])
         expectEqual(t.utterances.last?.text, "Next one.")
         expectEqual(t.utterances.last?.marks, [TextMark(offset: 0, time: 45)])
 
@@ -50,7 +51,7 @@ func trackTranscriptTests() {
         expectEqual(t.utterances.first?.marks, [TextMark(offset: 0, time: 0.5), TextMark(offset: 10, time: 2)])
         // WLK revises the punctuation: common prefix is exactly 10 characters.
         let d = t.apply([WLKLine(speaker: 1, text: " Is it done? Ship it", start: 0.5, end: 4)])
-        expectEqual(d, [])
+        expectEqual(d, [TextDelta(track: .others, text: "? Ship it", at: 4, replaced: 9)], "revision delta")
         expectEqual(t.utterances.first?.marks, [TextMark(offset: 0, time: 0.5), TextMark(offset: 10, time: 2)],
                     "mark at the common prefix survives")
         let turns = Timeline.turns(t.utterances + [Utterance(track: .you, start: 1, end: 1.5, text: "Nearly.")])
@@ -93,5 +94,28 @@ func trackTranscriptTests() {
         expectEqual(t.utterances.map(\.text), ["Hello there", "Again"])
         expectEqual(t.utterances.first?.marks, [TextMark(offset: 0, time: 10.5), TextMark(offset: 5, time: 11)])
         expectEqual(t.utterances.last?.start, 13)
+    }
+
+    suite("TrackTranscript revision deltas") {
+        var t = TrackTranscript(track: .others)
+        t.beginSession(anchor: 0)
+        _ = t.apply([WLKLine(speaker: 1, text: " How big is the cluster.", start: 0.5, end: 2)])
+        // Punctuation revised in place: replaces the trailing "." with "?".
+        var d = t.apply([WLKLine(speaker: 1, text: " How big is the cluster?", start: 0.5, end: 2.5)])
+        expectEqual(d, [TextDelta(track: .others, text: "?", at: 2.5, replaced: 1)])
+        // Revision that only shortens the line: drops characters, adds none.
+        d = t.apply([WLKLine(speaker: 1, text: " How big is the", start: 0.5, end: 2.5)])
+        expectEqual(d, [TextDelta(track: .others, text: "", at: 2.5, replaced: 9)])
+        // Revision plus a brand-new line: revision delta first, then the new line.
+        d = t.apply([WLKLine(speaker: 1, text: " How big is it?", start: 0.5, end: 3),
+                     WLKLine(speaker: 1, text: " Roughly.", start: 3, end: 4)])
+        expectEqual(d, [TextDelta(track: .others, text: "it?", at: 3, replaced: 3),
+                        TextDelta(track: .others, text: "Roughly.", at: 4)])
+        // An earlier line revised after a later line was emitted: its old text
+        // is no longer at the end of the emitted stream, so no delta.
+        d = t.apply([WLKLine(speaker: 1, text: " How big is it!", start: 0.5, end: 3),
+                     WLKLine(speaker: 1, text: " Roughly.", start: 3, end: 4)])
+        expectEqual(d, [], "only the last line's revision is emitted")
+        expectEqual(t.utterances.map(\.text), ["How big is it!", "Roughly."])
     }
 }

@@ -36,4 +36,19 @@ func questionTriggerTests() {
         q.reset()
         expectEqual(q.tick(now: at(80)), nil, "reset clears pending")
     }
+
+    suite("QuestionTrigger revision") {
+        let t0 = Date(timeIntervalSince1970: 1_796_720_400)
+        func at(_ s: Double) -> Date { t0.addingTimeInterval(s) }
+        var q = QuestionTrigger()
+        q.observe(TextDelta(track: .others, text: "How big is the cluster.", at: 0), now: at(0))
+        q.observe(TextDelta(track: .others, text: "?", at: 0, replaced: 1), now: at(1))
+        expectEqual(q.tick(now: at(2.5)), nil, "1.5 s quiet")
+        expectEqual(q.tick(now: at(3)), "How big is the cluster?")
+
+        // replaced is bounded by the tail's length.
+        var r = QuestionTrigger()
+        r.observe(TextDelta(track: .others, text: "Ok?", at: 0, replaced: 50), now: at(10))
+        expectEqual(r.tick(now: at(12)), "Ok?")
+    }
 }

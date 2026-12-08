@@ -29,12 +29,16 @@ public struct Utterance: Equatable, Sendable {
 }
 
 /// Text newly appended to a track; `at` is the line's end time (recording seconds).
+/// When WLK revises the last line in place, `replaced` is the number of
+/// trailing characters of the track's previously emitted text that `text`
+/// replaces (0 for a plain append).
 public struct TextDelta: Equatable, Sendable {
     public var track: LiveTrack
     public var text: String
     public var at: Double
-    public init(track: LiveTrack, text: String, at: Double) {
-        self.track = track; self.text = text; self.at = at
+    public var replaced: Int = 0
+    public init(track: LiveTrack, text: String, at: Double, replaced: Int = 0) {
+        self.track = track; self.text = text; self.at = at; self.replaced = replaced
     }
 }
 
@@ -61,7 +65,10 @@ public struct TrackTranscript: Sendable {
     }
 
     /// Replaces the current session's lines with `lines` (WLK resends all of
-    /// them) and returns the text appended since the previous update.
+    /// them) and returns the text appended since the previous update. A
+    /// revision of the last line yields a delta with `replaced` set; revisions
+    /// of earlier lines yield none (their text is no longer at the end of the
+    /// emitted stream).
     public mutating func apply(_ lines: [WLKLine]) -> [TextDelta] {
         let next = lines
             .filter { $0.speaker != -2 }
@@ -93,6 +100,10 @@ public struct TrackTranscript: Sendable {
                 }
             } else {                                             // revised, not extended
                 let common = zip(u.text, old.text).prefix { $0 == $1 }.count
+                if i == current.count - 1 {
+                    deltas.append(TextDelta(track: track, text: String(u.text.dropFirst(common)), at: u.end,
+                                            replaced: old.text.count - common))
+                }
                 let kept = old.marks.filter { $0.offset <= common }
                 u.marks = kept.isEmpty ? [TextMark(offset: 0, time: u.start)] : kept
             }

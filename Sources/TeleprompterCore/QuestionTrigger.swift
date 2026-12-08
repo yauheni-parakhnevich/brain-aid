@@ -13,6 +13,8 @@ public struct QuestionTrigger: Sendable {
 
     public mutating func observe(_ d: TextDelta, now: Date) {
         guard d.track == .others || d.track == .room else { return }
+        // A revised line replaces the tail's last `replaced` characters.
+        tail = String(tail.dropLast(min(d.replaced, tail.count)))
         // A new WLK line's delta is trimmed, so it can start right after the
         // previous sentence's "?" or "."; keep the sentence boundary visible.
         if let last = tail.last, ".?!".contains(last), let first = d.text.first, !first.isWhitespace {
