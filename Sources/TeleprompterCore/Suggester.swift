@@ -55,8 +55,8 @@ public actor Suggester {
             let state: SuggestionState?
             do {
                 let out = try await runner.run(request)
-                state = .ready(SuggestionParser.parse(out, allowedNotes: request.allowedNotes), trigger, Date(),
-                               firedAt: firedAt)
+                state = .ready(SuggestionParser.parse(out, allowedNotes: request.allowedNotes).oneKind(for: trigger),
+                               trigger, Date(), firedAt: firedAt)
             } catch SuggesterError.cancelled {
                 state = nil
             } catch is CancellationError {

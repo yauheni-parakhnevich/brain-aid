@@ -278,16 +278,22 @@ resizable.
   "transcribing last call…" until hearingaid answers again: the reply to our
   own `stop`, or else a `status` request sent for the purpose (retried every
   5 s if it fails).
-- **Left:** transcript, as turns labelled You/Others: WLK lines (which can
+- **Left:** transcript, as turns labelled You/Others, each with its time
+  mark (`Timeline.mark`: `mm:ss`, `h:mm:ss` from one hour): WLK lines (which can
   run for minutes) are split into sentences and interleaved across tracks by
   time (`Timeline.turns`). Text grows in place as WLK revises it; there is no
   separate partial styling in stage 2. An explicit **Follow** toggle keeps the view scrolled
   to the newest turn (SwiftUI on macOS 14 cannot reliably read the scroll
   position, so "unless the user has scrolled up" is not detected).
-- **Right:** three cards, Answers / Ask / Facts, with the last suggestion's
-  arrival time and trigger, a spinner and "Thinking…" while a call runs, a
-  failure line, and a **Suggest** button. The last suggestion stays shown
-  while a newer call runs or after one fails; a new recording clears it.
+- **Right:** a feed of suggestions, newest on top (`SuggestionPanel.entries`,
+  capped at 100); a new recording clears it. Each card shows its time mark
+  (when the trigger fired, relative to the recording start, as in the log;
+  the clock time if there is no recording), the trigger, then answers or
+  questions (never both: `Suggestion.oneKind(for:)`: a detected question keeps
+  answers only; a manual request keeps answers if any, else questions), then
+  the facts. The prompt asks for the same. Above the feed: a spinner and
+  "Thinking…" while a call runs, a failure line, and a **Suggest** button.
+  With Follow on, the feed scrolls to each new card.
   Clicking an answer, a question or an unlinked fact copies it. Clicking a
   linked fact opens `obsidian://open?vault=<name>&file=<path>` (vault notes)
   or the file in its default app (context notes outside the vault).

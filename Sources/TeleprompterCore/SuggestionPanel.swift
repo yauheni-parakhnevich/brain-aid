@@ -1,26 +1,40 @@
 import Foundation
 
-/// What the suggestion cards show. A newer call that is running or has
-/// failed does not blank the cards: the last ready suggestion stays until a
-/// newer one arrives or the suggester is reset (`.idle`, e.g. a new recording).
+/// What the suggestion feed shows: every ready suggestion, newest first. A
+/// call that is running or has failed leaves the feed as it is; a reset
+/// (`.idle`, e.g. a new recording) clears it.
 public struct SuggestionPanel: Equatable, Sendable {
-    public struct Shown: Equatable, Sendable {
+    public struct Shown: Equatable, Sendable, Identifiable {
+        public var id: Int
         public var suggestion: Suggestion
         public var trigger: SuggestionTrigger
+        /// When the suggestion arrived.
         public var at: Date
+        /// When its trigger fired: what the feed's time mark shows.
+        public var firedAt: Date
     }
 
+    /// Oldest entries beyond this are dropped.
+    public static let maxEntries = 100
+
     public private(set) var state: SuggestionState = .idle
-    /// The last ready suggestion.
-    public private(set) var shown: Shown?
+    /// Newest first.
+    public private(set) var entries: [Shown] = []
+    private var nextID = 0
 
     public init() {}
+
+    /// The newest suggestion.
+    public var shown: Shown? { entries.first }
 
     public mutating func apply(_ s: SuggestionState) {
         state = s
         switch s {
-        case .ready(let suggestion, let trigger, let at, _): shown = Shown(suggestion: suggestion, trigger: trigger, at: at)
-        case .idle: shown = nil
+        case .ready(let suggestion, let trigger, let at, let firedAt):
+            entries.insert(Shown(id: nextID, suggestion: suggestion, trigger: trigger, at: at, firedAt: firedAt), at: 0)
+            nextID += 1
+            if entries.count > Self.maxEntries { entries.removeLast(entries.count - Self.maxEntries) }
+        case .idle: entries = []
         case .running, .failed: break
         }
     }

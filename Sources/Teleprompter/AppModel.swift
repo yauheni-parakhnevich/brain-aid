@@ -40,7 +40,8 @@ final class AppModel: ObservableObject {
     private let hotkey = GlobalHotkey()
     private var triggerTimer: Timer?
     private var recordingFolder: String?
-    private var recordingStartedAt: Date?
+    /// Start of the current (or last) recording: time marks count from it.
+    @Published private(set) var recordingStartedAt: Date?
     private var contextGeneration = 0
 
     init() {
@@ -362,6 +363,13 @@ extension AppModel {
         guard let vault = vaultPath,
               let url = ObsidianVaults.openURL(vaultPath: TeleprompterConfig.expand(vault), notePath: path) else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Recording time of `date` ("12:34"), or the wall-clock time when
+    /// there is no recording.
+    func mark(_ date: Date) -> String {
+        guard let start = recordingStartedAt else { return date.formatted(date: .omitted, time: .standard) }
+        return Timeline.mark(date.timeIntervalSince(start))
     }
 
     func copy(_ text: String) {

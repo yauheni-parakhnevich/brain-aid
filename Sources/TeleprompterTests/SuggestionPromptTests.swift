@@ -46,6 +46,17 @@ func suggestionPromptTests() {
         let manual = PromptBuilder.build(trigger: .manual, contextPrompt: "", context: .empty,
                                          snippets: [], transcript: [], windowSeconds: 300)
         expect(manual.input.contains("No question was detected"), "manual trigger wording")
+        expect(manual.input.contains("never both"), "manual asks for answers or questions, not both")
+        let asked = PromptBuilder.build(trigger: .question("What is the budget?"), contextPrompt: "", context: .empty,
+                                        snippets: [], transcript: [], windowSeconds: 60)
+        expect(asked.input.contains("leave \"questions\" empty"), "a question asks for answers only")
+        let both = Suggestion(answers: ["A"], questions: ["Q"], facts: [Fact(text: "F", note: nil)])
+        expectEqual(both.oneKind(for: .question("x")), Suggestion(answers: ["A"], questions: [], facts: both.facts),
+                    "a question keeps answers only")
+        expectEqual(both.oneKind(for: .manual).questions, [], "manual with answers drops questions")
+        let onlyQ = Suggestion(answers: [], questions: ["Q"], facts: [])
+        expectEqual(onlyQ.oneKind(for: .manual), onlyQ, "manual keeps questions when there are no answers")
+        expectEqual(onlyQ.oneKind(for: .question("x")).questions, [], "a question never shows questions")
         expect(r.input.contains("# Conversation (latest 5 min)\n"), "300 s window label")
 
         // The window label never truncates to a wrong number of minutes.

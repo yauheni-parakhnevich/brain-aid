@@ -33,6 +33,7 @@ public enum PromptBuilder {
     other side just asked. Concrete, grounded in the notes when possible.
     - "questions": up to 3 good follow-up questions the user could ask next, \
     serving the stated goal.
+    Fill "answers" or "questions", never both; the "# Now" section says which.
     - "facts": up to 3 short facts from the notes that matter right now; \
     "note" is the exact note path (as given after "## ") the fact came from, \
     or null.
@@ -77,8 +78,12 @@ public enum PromptBuilder {
         parts.append("# Conversation (latest \(windowLabel(windowSeconds)))\n"
                      + transcriptText(transcript, windowSeconds: windowSeconds))
         switch trigger {
-        case .question(let q): parts.append("# Now\nThe other side just asked: \"\(q)\"")
-        case .manual: parts.append("# Now\nNo question was detected; the user asked for help with what is most useful at this point.")
+        case .question(let q):
+            parts.append("# Now\nThe other side just asked: \"\(q)\"\nGive answers to it, and leave \"questions\" empty.")
+        case .manual:
+            parts.append("# Now\nNo question was detected; the user asked for help with what is most useful at this point. "
+                         + "If the other side's latest turn is waiting for a reply, give answers; otherwise give questions "
+                         + "the user could ask next: never both.")
         }
         // Only notes whose text the model saw can become links.
         let allowed = Set(context.notes.map(\.path)).union(contextSnippets.map(\.path)).union(related.map(\.path))
