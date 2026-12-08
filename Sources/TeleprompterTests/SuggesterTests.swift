@@ -1,0 +1,99 @@
+import Foundation
+import TeleprompterCore
+
+/// Each run() blocks until the test releases it; records what it was asked.
+final class GatedRunner: SuggestionRunner, @unchecked Sendable {
+    private let lock = NSLock()
+    private var gates: [CheckedContinuation<String, Error>] = []
+    private var _inputs: [String] = []
+    private var _cancelled = 0
+    var inputs: [String] { lock.withLock { _inputs } }
+    var cancelled: Int { lock.withLock { _cancelled } }
+    var waiting: Int { lock.withLock { gates.count } }
+
+    func run(_ request: SuggestionRequest) async throws -> String {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { c in
+                lock.withLock { _inputs.append(request.input); gates.append(c) }
+            }
+        } onCancel: {
+            lock.withLock {
+                _cancelled += 1
+                if !gates.isEmpty { gates.removeFirst().resume(throwing: SuggesterError.cancelled) }
+            }
+        }
+    }
+
+    func release(_ output: String) {
+        lock.withLock { if !gates.isEmpty { gates.removeFirst().resume(returning: output) } }
+    }
+}
+
+private func req(_ s: String) -> @Sendable () async -> SuggestionRequest {
+    { SuggestionRequest(system: "", input: s, allowedNotes: []) }
+}
+
+func suggesterTests() async {
+    await asyncSuite("Suggester") {
+        let runner = GatedRunner()
+        let states = Collector<SuggestionState>()
+        let s = Suggester(runner: runner, onState: { states.add($0) })
+        let json = #"{"answers":["A"],"questions":[],"facts":[]}"#
+
+        // Auto while busy: collapse into ONE pending, built when it starts.
+        await s.request(.question("q1"), build: req("r1"))
+        expect(await waitUntil { runner.waiting == 1 })
+        await s.request(.question("q2"), build: req("r2"))
+        await s.request(.question("q3"), build: req("r3"))
+        runner.release(json)
+        expect(await waitUntil { runner.waiting == 1 && runner.inputs.count == 2 }, "pending one started")
+        expectEqual(runner.inputs, ["r1", "r3"], "q2 collapsed into q3")
+        runner.release(json)
+        expect(await waitUntil {
+            if case .ready(_, .question("q3"), _) = states.items.last { return true }; return false
+        })
+
+        // Manual pre-empts the running call and drops pending.
+        await s.request(.question("q4"), build: req("r4"))
+        expect(await waitUntil { runner.waiting == 1 })
+        await s.request(.question("q5"), build: req("r5"))
+        await s.request(.manual, build: req("m1"))
+        expect(await waitUntil { runner.cancelled == 1 && runner.waiting == 1 })
+        expectEqual(runner.inputs.last, "m1")
+        runner.release(json)
+        expect(await waitUntil {
+            if case .ready(let sug, .manual, _) = states.items.last { return sug.answers == ["A"] }; return false
+        }, "manual result shown")
+        try await Task.sleep(nanoseconds: 100_000_000)
+        expect(!runner.inputs.contains("r5"), "pending auto dropped by manual")
+        expect(!states.items.contains { if case .failed = $0 { return true }; return false },
+               "a pre-empted call is not reported as a failure")
+
+        // Failures surface as .failed.
+        final class Failing: SuggestionRunner { func run(_ r: SuggestionRequest) async throws -> String { throw SuggesterError.timedOut } }
+        let f = Collector<SuggestionState>()
+        let s2 = Suggester(runner: Failing(), onState: { f.add($0) })
+        await s2.request(.manual, build: req("x"))
+        expect(await waitUntil { f.items.last == .failed("claude took too long") })
+    }
+
+    suite("SuggestionLog") {
+        let entry = SuggestionLog.entry(trigger: .question("How big?"),
+                                        suggestion: Suggestion(answers: ["Three brokers."], questions: ["Who owns it?"],
+                                                               facts: [Fact(text: "Kafka 3.6", note: "Tech/kafka.md")]),
+                                        at: Date(timeIntervalSince1970: 1_796_720_400), elapsed: 125)
+        expect(entry.hasPrefix("## [00:02:05] Q: How big?\n"), entry)
+        expect(entry.contains("**Answers**\n- Three brokers.\n"))
+        expect(entry.contains("**Ask**\n- Who owns it?\n"))
+        expect(entry.contains("**Facts**\n- Kafka 3.6 ([[Tech/kafka]])\n"))
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tplog-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        SuggestionLog.append(entry, folder: dir.path)
+        SuggestionLog.append(entry, folder: dir.path)
+        let text = try String(contentsOf: dir.appendingPathComponent("suggestions.md"), encoding: .utf8)
+        expect(text.hasPrefix("# Suggestions\n"), "header written once")
+        expectEqual(text.components(separatedBy: "## [00:02:05]").count - 1, 2)
+    }
+}
