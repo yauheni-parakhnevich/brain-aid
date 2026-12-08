@@ -154,8 +154,9 @@ socket vanishes it reconnects every 2 s.
 - Hidden files and folders are always skipped. When the notes add up to at
   most `contextCapBytes` (default 60 KB), they are all sent whole with every
   call. A larger folder is searched instead, like the vault: each call lists
-  every note path and adds up to 10 ripgrep excerpts from the folder matching
-  the conversation (ignore files are not honoured, so search sees exactly the
+  every note path and adds the up to 10 notes ripgrep ranks best for the
+  conversation: whole, best first, while they fit in `contextCapBytes`, the
+  rest as excerpts (ignore files are not honoured, so search sees exactly the
   notes listed). Only notes whose text the model was shown can become links.
 - `_prompt.md` at the folder's root is not a note: it pre-fills an empty
   prompt field (when the folder is chosen, and when it is loaded).

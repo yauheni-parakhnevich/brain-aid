@@ -327,7 +327,9 @@ extension AppModel {
     /// Runs on the generic executor: vault search blocks its thread.
     nonisolated private static func makeRequest(_ t: SuggestionTrigger, _ s: Snapshot) async -> SuggestionRequest {
         let window = Double(s.config.transcriptWindowSeconds)
-        let terms = VaultSearch.queryTerms(recent: s.recent,
+        var question: String?
+        if case .question(let q) = t { question = q }
+        let terms = VaultSearch.queryTerms(question: question, recent: s.recent,
                                            window: PromptBuilder.transcriptText(s.utterances, windowSeconds: window))
         let contextSnippets = s.context.search(terms: terms, rgBinary: s.config.rgBinary)
         let snippets = s.vault.map {

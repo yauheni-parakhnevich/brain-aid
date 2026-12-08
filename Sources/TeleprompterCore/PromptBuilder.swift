@@ -62,7 +62,7 @@ public enum PromptBuilder {
             var section = "# Context notes\nThe user's context folder is too large to include whole. Its notes:\n"
                 + listed.joined(separator: "\n") + more
             if !contextSnippets.isEmpty {
-                section += "\n\nExcerpts from them that match the conversation:\n\n"
+                section += "\n\nThe notes that best match the conversation, whole or as an excerpt:\n\n"
                     + contextSnippets.map { "## \($0.path)\n\($0.text)" }.joined(separator: "\n\n")
             }
             parts.append(section)

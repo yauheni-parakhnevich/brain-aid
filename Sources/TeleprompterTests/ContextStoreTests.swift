@@ -142,6 +142,19 @@ func contextStoreTests() {
         expect(hits.first?.text.contains("three brokers") == true)
         expectEqual(inside.search(terms: ["kafka"], rgBinary: rg, limit: 1).count, 1)
 
+        // Best matches go whole while they fit the cap; the rest as excerpts.
+        let long = "Kafka cluster sizing.\n" + String(repeating: "filler line\n", count: 300) + "kafka tail\n"
+        let mixed = try makeVault(["Big/a.md": long, "Big/b.md": long + "cluster again\n", "Big/c.md": "kafka small"])
+        defer { try? FileManager.default.removeItem(at: mixed) }
+        let cap = long.utf8.count + 20   // room for one long note, then c.md
+        let m = try ContextStore.load(folder: mixed.appendingPathComponent("Big"), vaultRoot: mixed, capBytes: cap)
+        expectEqual(m.searched, true)
+        let mh = m.search(terms: ["kafka", "cluster"], rgBinary: rg)
+        expectEqual(mh.map(\.path), ["Big/b.md", "Big/a.md", "Big/c.md"])
+        expect(mh[0].text.hasSuffix("cluster again\n"), "best match sent whole")
+        expect(!mh[1].text.contains("kafka tail"), "no room left: an excerpt")
+        expectEqual(mh[2].text, "kafka small")
+
         // Sent whole: no search.
         let whole = try ContextStore.load(folder: vault.appendingPathComponent("Projects/Acme"),
                                           vaultRoot: vault, capBytes: 10_000)

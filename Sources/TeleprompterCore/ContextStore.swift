@@ -46,10 +46,14 @@ public struct ContextBundle: Equatable, Sendable {
     public var rootURL: URL
     /// The context folder itself, symlinks resolved.
     public var folderURL: URL
+    /// Most note text sent per request (`contextCapBytes`); in search mode,
+    /// the budget for best-matching notes sent whole.
+    public var capBytes: Int
     /// `files` nil: one per note (tests, synthetic bundles).
     public init(folder: String, notes: [ContextNote], files: [ContextFile]? = nil, searched: Bool = false,
                 promptFromFolder: String?, insideVault: Bool = true, rootURL: URL = URL(fileURLWithPath: "/"),
-                folderURL: URL? = nil) {
+                folderURL: URL? = nil, capBytes: Int = 60_000) {
+        self.capBytes = capBytes
         self.folder = folder; self.notes = notes; self.searched = searched; self.promptFromFolder = promptFromFolder
         self.insideVault = insideVault; self.rootURL = rootURL
         self.folderURL = folderURL ?? rootURL
@@ -73,16 +77,24 @@ public struct ContextBundle: Equatable, Sendable {
     }
 
     /// In search mode, the folder's best `limit` matches for `terms`, keyed
-    /// like its notes; [] when the folder is sent whole.
+    /// like its notes; [] when the folder is sent whole. Matches are sent
+    /// whole, best first, while they fit in `capBytes`; the rest as excerpts.
     public func search(terms: [String], rgBinary: String, limit: Int = 10) -> [VaultSnippet] {
         guard searched else { return [] }
-        let keys = Dictionary(files.map { ($0.relative, $0.path) }, uniquingKeysWith: { a, _ in a })
+        let byRelative = Dictionary(files.map { ($0.relative, $0) }, uniquingKeysWith: { a, _ in a })
         // Over-fetch: hits that are not context notes (e.g. `_prompt.md`) are dropped.
         let hits = VaultSearch.search(terms: terms, vault: folderURL.path, excludeFolder: nil, rgBinary: rgBinary,
                                       globs: searchGlobs, noIgnore: true, limit: limit * 2)
-        return hits.compactMap { h in
-            keys[h.path].map { VaultSnippet(path: $0, score: h.score, text: h.text) }
-        }.prefix(limit).map { $0 }
+        var used = 0
+        return hits.compactMap { h -> VaultSnippet? in
+            guard let f = byRelative[h.path] else { return nil }
+            return VaultSnippet(path: f.path, score: h.score, text: h.text)
+        }.prefix(limit).map { h in
+            guard let f = files.first(where: { $0.path == h.path }), used + f.bytes <= capBytes,
+                  let text = try? String(contentsOf: f.fileURL, encoding: .utf8) else { return h }
+            used += text.utf8.count
+            return VaultSnippet(path: h.path, score: h.score, text: text)
+        }
     }
 }
 
@@ -190,6 +202,7 @@ public enum ContextStore {
         }
         return ContextBundle(folder: folderInVault ?? folder.standardizedFileURL.path, notes: notes,
                              files: files, searched: searched, promptFromFolder: prompt,
-                             insideVault: inside, rootURL: inside ? vaultRoot! : folder, folderURL: resolved)
+                             insideVault: inside, rootURL: inside ? vaultRoot! : folder, folderURL: resolved,
+                             capBytes: capBytes)
     }
 }
