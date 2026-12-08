@@ -22,14 +22,14 @@ struct ContentView: View {
     private var header: some View {
         HStack(spacing: 8) {
             Circle().fill(wlkColor).frame(width: 8, height: 8).help(wlkHelp)
-            Text(statusText).font(.callout).lineLimit(1)
+            Text(model.recorder.statusText).font(.callout).lineLimit(1)
             Spacer()
-            switch model.recorder {
+            switch model.recorder.phase {
             case .recording:
-                Button("Stop") { model.stopRecording() }
-            case .idle:
-                Button("Start") { model.startRecording(micOnly: false) }.disabled(model.stopping)
-                Button("Mic only") { model.startRecording(micOnly: true) }.disabled(model.stopping)
+                Button("Stop") { model.stopRecording() }.disabled(!model.recorder.canStop)
+            case .idle, .transcribing:
+                Button("Start") { model.startRecording(micOnly: false) }.disabled(!model.recorder.canStart)
+                Button("Mic only") { model.startRecording(micOnly: true) }.disabled(!model.recorder.canStart)
             case .unavailable:
                 EmptyView()
             }
@@ -58,14 +58,6 @@ struct ContentView: View {
                 guard model.follow, let id = model.turns.last?.id else { return }
                 proxy.scrollTo(id, anchor: .bottom)
             }
-        }
-    }
-
-    private var statusText: String {
-        switch model.recorder {
-        case .unavailable: "hearingaid not running"
-        case .idle: model.stopping ? "transcribing last call…" : "idle"
-        case .recording(_, let micOnly): micOnly ? "recording (mic only)" : "recording"
         }
     }
 

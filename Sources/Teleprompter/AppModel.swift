@@ -2,16 +2,9 @@ import Foundation
 import SwiftUI
 import TeleprompterCore
 
-enum RecorderState: Equatable {
-    case unavailable
-    case idle
-    case recording(folder: String, micOnly: Bool)
-}
-
 @MainActor
 final class AppModel: ObservableObject {
-    @Published var recorder: RecorderState = .unavailable
-    @Published var stopping = false                  // control `stop` still running (whisper)
+    @Published var recorder = RecorderStatus()
     @Published var wlk: WLKState = .starting
     @Published var turns: [TimelineEntry] = []
     @Published var follow = true
@@ -55,16 +48,18 @@ final class AppModel: ObservableObject {
         let subscriber = AudioSubscriber(socketPath: config.audioSocketPath)
         subscriber.start()
         self.subscriber = subscriber
-        Task { [weak self] in
+        // Off the main actor: audio frames go straight to the transcriber.
+        // Only events hop to the main actor, awaited so they stay in order.
+        Task.detached { [weak self] in
             for await event in subscriber.events {
                 switch event {
                 case .connected:
-                    await MainActor.run { self?.recorder = .idle }
+                    await self?.recorderConnected(true)
                 case .disconnected:
                     await transcriber.disconnected()
-                    await MainActor.run { self?.recorder = .unavailable }
+                    await self?.recorderConnected(false)
                 case .item(let item):
-                    if case .event(let e) = item { await MainActor.run { self?.apply(e) } }
+                    if case .event(let e) = item { await self?.apply(e) }
                     await transcriber.handle(item)
                 }
             }
@@ -76,37 +71,53 @@ final class AppModel: ObservableObject {
         subscriber?.stop()
     }
 
+    private func recorderConnected(_ up: Bool) {
+        if up { recorder.connected() } else { recorder.disconnected() }
+        probeIfNeeded()
+    }
+
     private func apply(_ e: LiveEvent) {
-        switch e.event {
-        case "started": recorder = .recording(folder: e.folder ?? "", micOnly: e.micOnly ?? false)
-        case "stopped": recorder = .idle
-        case "state":
-            if e.recording != true { recorder = .idle }   // `started` follows when recording
-        default: break
-        }
+        recorder.apply(e)
+        probeIfNeeded()
     }
 
     func startRecording(micOnly: Bool) { send(micOnly ? .startMicOnly : .start) }
 
-    /// Returns at once: the UI follows `audio.sock` events. The control reply
-    /// only arrives after hearingaid has transcribed, so `stopping` stays true
-    /// until then and Start stays disabled.
-    func stopRecording() {
-        stopping = true
-        send(.stop) { [weak self] in self?.stopping = false }
+    func stopRecording() { send(.stop) }
+
+    /// Returns at once; the reply arrives on a control thread. hearingaid
+    /// handles one command at a time, and `stop` (or anything queued behind
+    /// it) only answers after post-processing — minutes. Until then the
+    /// header says so and the buttons stay disabled.
+    private func send(_ cmd: RecorderControl.Command) {
+        guard let token = recorder.begin(cmd) else { return }
+        RecorderControl.perform(cmd, socketPath: config.controlSocketPath) { [weak self] result in
+            Task { @MainActor in
+                guard let self else { return }
+                switch result {
+                case .success(let r) where !r.ok: self.lastError = r.message
+                case .failure(let e): self.lastError = e.localizedDescription
+                default: self.lastError = nil
+                }
+                self.recorder.replied(token, gotReply: (try? result.get()) != nil)
+                self.probeIfNeeded()
+            }
+        }
     }
 
-    private func send(_ cmd: RecorderControl.Command, done: (@MainActor @Sendable () -> Void)? = nil) {
-        let path = config.controlSocketPath
-        Task.detached { [weak self] in
-            let result = RecorderControl.send(cmd, socketPath: path)
-            await MainActor.run {
-                switch result {
-                case .success(let r) where !r.ok: self?.lastError = r.message
-                case .failure(let e): self?.lastError = e.localizedDescription
-                default: self?.lastError = nil
-                }
-                done?()
+    /// After a `stopped` (from the app or elsewhere), asks hearingaid for its
+    /// status: the reply only comes once post-processing is done. A failed
+    /// probe is retried after 5 s. Probes never touch `lastError`.
+    private func probeIfNeeded() {
+        guard recorder.shouldProbe else { return }
+        let epoch = recorder.probeStarted()
+        RecorderControl.perform(.status, socketPath: config.controlSocketPath) { [weak self] result in
+            let answered = (try? result.get()) != nil
+            Task { @MainActor in
+                if !answered { try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                guard let self else { return }
+                self.recorder.probeFinished(epoch, gotReply: answered)
+                self.probeIfNeeded()
             }
         }
     }
