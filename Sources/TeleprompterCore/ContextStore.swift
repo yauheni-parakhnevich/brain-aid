@@ -1,73 +1,143 @@
 import Foundation
 
 public struct ContextNote: Equatable, Sendable {
-    public var path: String       // vault-relative, e.g. "Projects/Acme/a.md"
+    /// Shown to the model and used as the link key. Inside the vault:
+    /// vault-relative, e.g. "Projects/Acme/a.md". Outside: "<folder name>/<path
+    /// in folder>", e.g. "Client X/notes.txt".
+    public var path: String
     public var text: String
-    public init(path: String, text: String) { self.path = path; self.text = text }
+    /// The note's file on disk (absolute).
+    public var fileURL: URL
+    /// `fileURL` nil: a note with no file (tests, synthetic notes) gets "/<path>".
+    public init(path: String, text: String, fileURL: URL? = nil) {
+        self.path = path; self.text = text
+        self.fileURL = fileURL ?? URL(fileURLWithPath: "/").appendingPathComponent(path)
+    }
 }
 
 public struct ContextBundle: Equatable, Sendable {
-    public var folder: String     // vault-relative
+    /// As stored in `RecentContext.folder`: vault-relative ("" for the vault
+    /// root) when inside the vault, else an absolute path.
+    public var folder: String
     public var notes: [ContextNote]
     public var truncated: Bool
     public var promptFromFolder: String?
-    public init(folder: String, notes: [ContextNote], truncated: Bool, promptFromFolder: String?) {
+    /// The folder is the vault or under it: notes open in Obsidian.
+    public var insideVault: Bool
+    /// The vault root when inside the vault, else the folder itself.
+    public var rootURL: URL
+    public init(folder: String, notes: [ContextNote], truncated: Bool, promptFromFolder: String?,
+                insideVault: Bool = true, rootURL: URL = URL(fileURLWithPath: "/")) {
         self.folder = folder; self.notes = notes; self.truncated = truncated; self.promptFromFolder = promptFromFolder
+        self.insideVault = insideVault; self.rootURL = rootURL
     }
     public static let empty = ContextBundle(folder: "", notes: [], truncated: false, promptFromFolder: nil)
     public var bytes: Int { notes.reduce(0) { $0 + $1.text.utf8.count } }
+    /// The folder to leave out of vault search: the context folder when it is
+    /// a vault subfolder; nil for the vault root or a folder outside the vault.
+    public var vaultSearchExclude: String? { insideVault && !folder.isEmpty ? folder : nil }
 }
 
 public enum ContextStore {
     public static let promptFile = "_prompt.md"
+    /// Note types read from a folder outside the vault.
+    public static let outsideExtensions: Set<String> = ["md", "markdown", "txt"]
+    /// Directories skipped outside the vault (hidden ones are always skipped).
+    public static let skippedDirectories: Set<String> = [
+        "node_modules", ".build", "build", "dist", "vendor", "Pods", "DerivedData",
+    ]
 
-    /// Every `.md` under `folder` (recursive, hidden files skipped), sorted by
-    /// path, until `capBytes` of text. `_prompt.md` is returned separately.
-    public static func load(folder: URL, vaultRoot: URL, capBytes: Int) throws -> ContextBundle {
-        func canonical(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
-        let root = canonical(vaultRoot)
-        func rel(_ url: URL) -> String {
-            let p = canonical(url)
-            return p.hasPrefix(root + "/") ? String(p.dropFirst(root.count + 1)) : url.lastPathComponent
+    static func canonical(_ url: URL) -> String { url.resolvingSymlinksInPath().standardizedFileURL.path }
+
+    /// `url` relative to `root` ("" for root itself), or nil when not under it.
+    static func relative(_ url: URL, to root: URL) -> String? {
+        let p = canonical(url), r = canonical(root)
+        if p == r { return "" }
+        let prefix = r.hasSuffix("/") ? r : r + "/"
+        return p.hasPrefix(prefix) ? String(p.dropFirst(prefix.count)) : nil
+    }
+
+    /// The folder for a `RecentContext.folder` string: absolute when it starts
+    /// with "/" or "~/", else relative to the vault (nil without a vault).
+    public static func folderURL(_ stored: String, vaultPath: String?) -> URL? {
+        if stored.hasPrefix("/") || stored.hasPrefix("~/") {
+            return URL(fileURLWithPath: TeleprompterConfig.expand(stored), isDirectory: true)
         }
+        guard let vaultPath else { return nil }
+        let root = URL(fileURLWithPath: TeleprompterConfig.expand(vaultPath), isDirectory: true)
+        return stored.isEmpty ? root : root.appendingPathComponent(stored, isDirectory: true)
+    }
+
+    /// The inverse of `folderURL`: vault-relative inside the vault ("" for its
+    /// root), else the absolute path.
+    public static func storedFolder(_ folder: URL, vaultPath: String?) -> String {
+        if let vaultPath,
+           let rel = relative(folder, to: URL(fileURLWithPath: TeleprompterConfig.expand(vaultPath))) {
+            return rel
+        }
+        return folder.standardizedFileURL.path
+    }
+
+    /// The context folder's notes, sorted by path, until `capBytes` of text.
+    /// Inside the vault: every `.md`, keyed by vault-relative path. Outside
+    /// (or with no vault): `.md`, `.markdown` and `.txt`, keyed by
+    /// "<folder name>/<path>", skipping build and dependency directories.
+    /// Hidden files are always skipped. `_prompt.md` at the folder's root is
+    /// returned separately.
+    public static func load(folder: URL, vaultRoot: URL?, capBytes: Int) throws -> ContextBundle {
         let fm = FileManager.default
         var isDir: ObjCBool = false
         guard fm.fileExists(atPath: folder.path, isDirectory: &isDir), isDir.boolValue,
-              let e = fm.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+              let e = fm.enumerator(at: folder, includingPropertiesForKeys: [.isDirectoryKey],
                                     options: [.skipsHiddenFiles]) else {
             throw CocoaError(.fileReadNoSuchFile)
         }
+        let folderInVault = vaultRoot.flatMap { relative(folder, to: $0) }
+        let inside = folderInVault != nil
+        let name = folder.standardizedFileURL.lastPathComponent
+        func key(_ url: URL) -> String {
+            if inside, let vaultRoot, let r = relative(url, to: vaultRoot) { return r }
+            return name + "/" + (relative(url, to: folder) ?? url.lastPathComponent)
+        }
         let folderPath = canonical(folder)
-        var files: [URL] = []
+        var files: [(key: String, url: URL)] = []
         var prompt: String?
-        for case let url as URL in e where url.pathExtension.lowercased() == "md" {
+        for case let url as URL in e {
+            if !inside, (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                if skippedDirectories.contains(url.lastPathComponent) { e.skipDescendants() }
+                continue
+            }
+            let ext = url.pathExtension.lowercased()
+            guard inside ? ext == "md" : outsideExtensions.contains(ext) else { continue }
             if url.lastPathComponent == promptFile, canonical(url.deletingLastPathComponent()) == folderPath {
                 prompt = (try? String(contentsOf: url, encoding: .utf8))?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 continue
             }
-            files.append(url)
+            files.append((key(url), url))
         }
-        files.sort { rel($0) < rel($1) }
+        files.sort { $0.key < $1.key }
 
         var notes: [ContextNote] = []
         var used = 0
         var truncated = false
-        for url in files {
+        for (path, url) in files {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             let size = text.utf8.count
             if used + size <= capBytes {
-                notes.append(ContextNote(path: rel(url), text: text))
+                notes.append(ContextNote(path: path, text: text, fileURL: url))
                 used += size
                 continue
             }
             truncated = true
             if notes.isEmpty {        // the first note alone is too big: keep its head
-                notes.append(ContextNote(path: rel(url), text: head(text, maxBytes: capBytes)))
+                notes.append(ContextNote(path: path, text: head(text, maxBytes: capBytes), fileURL: url))
             }
             break
         }
-        return ContextBundle(folder: rel(folder), notes: notes, truncated: truncated, promptFromFolder: prompt)
+        return ContextBundle(folder: folderInVault ?? folder.standardizedFileURL.path, notes: notes,
+                             truncated: truncated, promptFromFolder: prompt,
+                             insideVault: inside, rootURL: inside ? vaultRoot! : folder)
     }
 
     /// The longest prefix of whole characters that fits in `maxBytes` of UTF-8.

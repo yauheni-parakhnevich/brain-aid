@@ -41,5 +41,78 @@ func contextStoreTests() {
         expectEqual(tiny.truncated, true)
 
         expectEqual(ContextBundle.empty.notes, [])
+
+        // Inside the vault: notes carry their file; the folder is excluded from vault search.
+        expectEqual(b.insideVault, true)
+        expectEqual(b.notes.first?.fileURL.resolvingSymlinksInPath().path,
+                    vault.appendingPathComponent("Projects/Acme/a.md").resolvingSymlinksInPath().path)
+        expectEqual(b.rootURL.resolvingSymlinksInPath().path, vault.resolvingSymlinksInPath().path)
+        expectEqual(b.vaultSearchExclude, "Projects/Acme")
+
+        // The vault root itself: folder "" and no exclusion.
+        let whole = try ContextStore.load(folder: vault, vaultRoot: vault, capBytes: 10_000)
+        expectEqual(whole.folder, "")
+        expectEqual(whole.insideVault, true)
+        expectEqual(whole.vaultSearchExclude, nil)
+        expectEqual(whole.notes.map(\.path), ["Projects/Acme/_prompt.md", "Projects/Acme/a.md",
+                                               "Projects/Acme/sub/b.md", "Projects/Other/c.md"],
+                    "a subfolder's _prompt.md is an ordinary note")
+        expectEqual(whole.promptFromFolder, nil, "_prompt.md only counts at the folder's root")
+    }
+
+    suite("ContextStore outside the vault") {
+        let vault = try makeVault(["Tech/k.md": "vault note"])
+        let outer = try makeVault([
+            "Client X/_prompt.md": "Goal: outside.",
+            "Client X/a.md": "Alpha",
+            "Client X/notes.txt": "Plain notes",
+            "Client X/sub/c.markdown": "Gamma",
+            "Client X/image.png": "binary",
+            "Client X/node_modules/x.md": "skip",
+            "Client X/build/z.md": "skip",
+            "Client X/.git/y.md": "skip",
+            "Client X/.hidden.md": "skip",
+        ])
+        defer {
+            try? FileManager.default.removeItem(at: vault)
+            try? FileManager.default.removeItem(at: outer)
+        }
+        let folder = outer.appendingPathComponent("Client X")
+        let b = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 10_000)
+        expectEqual(b.notes.map(\.path), ["Client X/a.md", "Client X/notes.txt", "Client X/sub/c.markdown"])
+        expectEqual(b.notes.map(\.text), ["Alpha", "Plain notes", "Gamma"])
+        expectEqual(b.insideVault, false)
+        expectEqual(b.promptFromFolder, "Goal: outside.")
+        expectEqual(b.folder, folder.standardizedFileURL.path, "stored as an absolute path")
+        expectEqual(b.rootURL.standardizedFileURL.path, folder.standardizedFileURL.path)
+        expectEqual(b.vaultSearchExclude, nil, "the whole vault is searched")
+        expectEqual(b.notes.last?.fileURL.resolvingSymlinksInPath().path,
+                    folder.appendingPathComponent("sub/c.markdown").resolvingSymlinksInPath().path)
+        // No vault configured at all works the same way.
+        expectEqual(try ContextStore.load(folder: folder, vaultRoot: nil, capBytes: 10_000).notes.count, 3)
+        // The cap applies outside too.
+        let capped = try ContextStore.load(folder: folder, vaultRoot: vault, capBytes: 7)
+        expectEqual(capped.notes.map(\.path), ["Client X/a.md"])
+        expectEqual(capped.truncated, true)
+
+        // Stored folder strings: vault-relative inside, absolute outside.
+        let vp = vault.path
+        let inside = vault.appendingPathComponent("Tech")
+        expectEqual(ContextStore.storedFolder(inside, vaultPath: vp), "Tech")
+        expectEqual(ContextStore.folderURL("Tech", vaultPath: vp)?.standardizedFileURL.path,
+                    inside.standardizedFileURL.path)
+        expectEqual(ContextStore.storedFolder(vault, vaultPath: vp), "")
+        expectEqual(ContextStore.folderURL("", vaultPath: vp)?.standardizedFileURL.path, vault.standardizedFileURL.path)
+        let abs = ContextStore.storedFolder(folder, vaultPath: vp)
+        expectEqual(abs, folder.standardizedFileURL.path)
+        expect(abs.hasPrefix("/"))
+        expectEqual(ContextStore.folderURL(abs, vaultPath: vp)?.path, abs)
+        expectEqual(ContextStore.storedFolder(folder, vaultPath: nil), abs)
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        expectEqual(ContextStore.folderURL("~/Notes", vaultPath: vp)?.path, home + "/Notes")
+        expectEqual(ContextStore.folderURL("Tech", vaultPath: nil), nil, "relative needs a vault")
+        // A sibling whose name starts with the vault's is outside.
+        let sibling = URL(fileURLWithPath: vault.path + "-old/x")
+        expectEqual(ContextStore.storedFolder(sibling, vaultPath: vp), sibling.path)
     }
 }

@@ -1,7 +1,9 @@
 import Foundation
 
-/// A context the user picked before: a vault-relative folder and its prompt.
+/// A context the user picked before: a folder and its prompt.
 public struct RecentContext: Codable, Equatable, Sendable {
+    /// Vault-relative ("" for the vault root) when inside the vault, else an
+    /// absolute path. See `ContextStore.folderURL` / `storedFolder`.
     public var folder: String
     public var prompt: String
     public init(folder: String, prompt: String) { self.folder = folder; self.prompt = prompt }
