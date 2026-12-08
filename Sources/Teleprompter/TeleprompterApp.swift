@@ -47,5 +47,6 @@ struct TeleprompterApp: App {
                     model.start()
                 }
         }
+        .defaultSize(width: 900, height: 450)
     }
 }

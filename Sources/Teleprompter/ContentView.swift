@@ -16,10 +16,20 @@ struct ContentView: View {
             if case .failed(let why) = model.wlk {
                 Text(why).font(.caption).foregroundStyle(.orange).padding(.horizontal, 8)
             }
+            if let problem = model.settingsProblem {
+                Text(problem).font(.caption).foregroundStyle(.orange).padding(.horizontal, 8)
+            }
+            if let problem = model.hotkeyProblem {
+                Text(problem).font(.caption).foregroundStyle(.orange).padding(.horizontal, 8)
+            }
             Divider()
-            transcript
+            HSplitView {
+                transcript.frame(minWidth: 320)
+                SuggestionCards(model: model)
+            }
         }
-        .frame(minWidth: 380, minHeight: 300)
+        .frame(minWidth: 640, minHeight: 360)
+        .sheet(isPresented: $model.showContextSheet) { ContextSheet(model: model) }
     }
 
     private var header: some View {
@@ -36,6 +46,7 @@ struct ContentView: View {
             case .unavailable:
                 EmptyView()
             }
+            Button("Context…") { model.showContextSheet = true }
             Toggle("Follow", isOn: $model.follow).toggleStyle(.checkbox)
         }
     }

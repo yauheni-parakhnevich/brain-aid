@@ -1,7 +1,8 @@
 # Teleprompter — live call transcript with vault-grounded suggestions
 
 Date: 2026-12-08
-Status: approved design, pending implementation plan
+Status: stages 1–3 built. This document describes what was built; the
+stage-3 real-`claude` smoke test and end-to-end check are pending.
 
 ## Goal
 
@@ -25,8 +26,8 @@ hearingaid batch transcript and summary keep working unchanged.
 | Audio source | Extend hearingaid (`../recorder`) with a live PCM stream; it keeps capture and TCC permissions |
 | Live STT | WhisperLiveKit (`wlk`, v0.2.28+, Apache-2.0), `--pcm-input`, MLX backend, English only |
 | LLM | `claude -p` (same as hearingaid summaries), no tools |
-| Context | Context folder inlined whole (size-capped) + ripgrep keyword search over the wider vault |
-| Trigger | Auto on a committed `Others` line that looks like a question, plus hotkey/button |
+| Context | Context folder (in the vault or anywhere on disk) inlined whole (size-capped) + ripgrep keyword search over the vault |
+| Trigger | Auto on an other-side sentence of 2+ words ending in `?` after 2 s of quiet, plus hotkey/button |
 | UI | Native SwiftUI floating panel, SwiftPM + Command Line Tools, assembled into a signed `.app` |
 | Languages | English only |
 
@@ -140,50 +141,120 @@ socket vanishes it reconnects every 2 s.
   other track spoke in between.
 
 **`ContextStore`** — the session's context:
-- `contextFolder` (a folder inside the vault) and `contextPrompt` (free text;
-  if the folder holds `_prompt.md`, it pre-fills the field).
-- Loads all `.md` files in the folder, recursively, until a size cap
-  (default 60 KB). Larger folders are truncated, with a visible warning.
-- Recent folder/prompt pairs are remembered in config.
+- A **context folder** anywhere on disk, and a **context prompt** (free text:
+  what the user wants from the conversation).
+- **Inside the vault** (or with the vault as an ancestor): every `.md`,
+  recursively, keyed by vault-relative path. Facts link to these notes with
+  `obsidian://`, and the folder is excluded from vault search (its notes are
+  already in the prompt in full).
+- **Outside the vault** (or with no vault): `.md`, `.markdown` and `.txt`,
+  keyed by `<folder name>/<path in folder>`, skipping `node_modules`,
+  `.build`, `build`, `dist`, `vendor`, `Pods` and `DerivedData`. Facts linked
+  to these notes open the file in its default app.
+- Hidden files and folders are always skipped. Notes are read in path order
+  until `contextCapBytes` (default 60 KB) of text; the rest is left out with
+  a visible warning. A first note larger than the cap alone keeps its head.
+- `_prompt.md` at the folder's root is not a note: it pre-fills an empty
+  prompt field (when the folder is chosen, and when it is loaded).
+- Stored in config as vault-relative when inside the vault, else absolute.
+  The vault root itself is refused as a context folder (it is searched
+  anyway), whether chosen with Choose… or typed by hand.
+- Loading runs off the main thread. A folder that loads is remembered in
+  `recentContexts` (most recent first, one entry per folder, at most five);
+  the most recent one is re-applied at launch.
 
 **`VaultSearch`** — wider-vault retrieval per suggestion:
-- Query terms come from the last ~3 committed lines: lower-cased words, stop
-  words and words under 4 chars removed, top 8 by rarity in the transcript.
-- Runs `rg --json -i -F -e term… <vault>` limited to `*.md`, excluding the
-  context folder and `.obsidian/`, with a timeout of 1.5 s.
-- Scores files by distinct terms matched, returns the top 5 with ±3-line
-  snippets and the vault-relative path.
+- Query terms come from the last 3 transcript turns: lower-cased words of
+  4+ letters, minus stop words and numbers. They are ranked **rarest in the
+  transcript window first**, ties broken by the most recently said; the top
+  8 are used.
+- Runs `rg` (path from `rgBinary`) with the vault as its working directory:
+  `-i -F`, `*.md` only, excluding `.obsidian/` and the context folder when it
+  is a vault subfolder (glob metacharacters escaped). Output is plain, one
+  line per match (`--only-matching --null --line-number`, at most 200
+  matching lines per file), which is much smaller than `--json`. rg is
+  stopped after 1.5 s (SIGTERM, then SIGKILL) and whatever it printed by then
+  is used; a cut-off last line is dropped.
+- Scores files by distinct terms matched and returns the top 5, each with a
+  snippet: the first matching line (capped at 300 characters around the
+  term) plus up to 3 lines either side within an 800-character budget.
+- Never fails a suggestion: no `rg`, no vault or no terms gives no snippets.
 
-**`Trigger`**:
-- Auto: works on `Others` deltas (`room` in mic-only mode). A sentence that
-  ends with `?` is a candidate. A question word at the start is **not** enough
-  on its own: those words (is, do, can, when…) are too common in ordinary
-  lines. The trigger fires after 2 s with no further `Others` text, so a
-  multi-sentence question fires once, after it ends.
+**`Trigger`** (`QuestionTrigger`):
+- Auto: works on the other side's text deltas (`Others`, or `Room` in
+  mic-only mode), kept as a rolling tail of recent text. The latest
+  completed sentence ending in `?` is the candidate. A question word at the
+  start is **not** enough on its own: those words (is, do, can, when…) are
+  too common in ordinary lines.
+- The candidate fires after 2 s with no further other-side text, so a
+  multi-sentence question fires once, after it ends. The timer ticks every
+  0.5 s in the run loop's common modes, so it keeps firing while a menu,
+  open panel or window resize is active.
+- **Revisions.** WLK rewrites text in place; a revision replaces the tail's
+  last characters. The candidate is recomputed after every delta, so a
+  revision that removes the `?` cancels it.
+- **Fires once.** After firing, a question is not fired again, including
+  when WLK later revises it; only a `?` that ends a sentence starting after
+  it can fire. A new recording resets the trigger.
 - Manual: global hotkey (default ⌃⌥Space, configurable; ⌥⌘Space is macOS's
   Finder search) registered with Carbon `RegisterEventHotKey`, which needs no
-  Accessibility permission. Plus a button.
+  Accessibility permission. Plus a **Suggest** button. A hotkey that cannot
+  be parsed or registered is reported in the window.
 
-**`Suggester`**:
-- At most one in-flight call (~7 s each, per spike). While an **auto** call
-  runs, further auto triggers collapse into a single pending trigger that
-  runs when it finishes, using the then-current transcript. A **manual**
-  trigger pre-empts: it cancels the running process and runs immediately.
-- Prompt = system prompt (role, output contract, "only use the provided
-  context; say so when unsure") + context prompt + context folder notes +
-  vault snippets + last ~5 minutes of transcript (You/Others labelled).
-  Delivered on stdin. Arguments mirror hearingaid's `Summarizer`: `-p`, model
-  from config (default `sonnet`, for speed), no tools, no MCP, no user
-  settings/hooks, `--output-format text`.
+**`Suggester`** (actor):
+- At most one in-flight call. While a call runs, further **auto** triggers
+  collapse into a single pending one (the latest) that starts when it
+  finishes. The request is built when a call **starts**, not when it is
+  triggered, so a queued call uses the then-current transcript, context and
+  vault.
+- A **manual** trigger pre-empts: it cancels the running process, drops the
+  pending auto trigger and runs immediately. A pre-empted call is not
+  reported as a failure.
+- A new recording (a `started` event for another folder) and app quit cancel
+  the running call and drop the pending one; on quit the app waits up to 1 s
+  for `claude` to be killed.
+- Prompt = system prompt (role, output contract, "only use what the notes
+  and conversation support; say so when unsure") + context prompt + context
+  folder notes + vault snippets (a context note that search also found is
+  shown once, in full) + the last `transcriptWindowSeconds` (default 300) of
+  transcript, You/Others labelled + what triggered the call.
+- `claude -p` runs with: `--model <suggestionModel>` (default `sonnet`),
+  `--setting-sources project` from a fresh temp working directory (so no
+  user settings, hooks or plugins apply), `--strict-mcp-config` (no MCP),
+  `--tools ""` (no tools), `--no-session-persistence`, and the system prompt
+  via `--system-prompt`. The input goes on stdin. Timeout 30 s.
 - Output contract: a single JSON object
   `{"answers":[string], "questions":[string], "facts":[{"text":string,"note":string|null}]}`,
-  0–3 items each. The parser takes the first `{…}` block and accepts items
-  either as strings or as `{"text": …}` objects. A fact's `note` is kept only
-  if it matches a path actually supplied in the prompt (context folder or
-  vault snippet); otherwise it is shown without a link. If parsing fails, the
-  raw text is shown in the Answers card.
-- Every result is appended to `suggestions.md` in the active recording
-  folder (timestamp, trigger, items).
+  0–3 items each. The parser takes the first balanced `{…}` with a suggestion
+  key and accepts items as strings or `{"text": …}` objects. **A fact's
+  `note` becomes a link only if it is one of the notes the model was shown**
+  (context notes and vault snippets; a missing `.md` is tolerated);
+  otherwise the fact is shown without a link. If parsing fails, the raw text
+  is shown in the Answers card.
+- Every result is appended to `suggestions.md` in the current recording's
+  folder, including results that arrive after Stop (the last questions still
+  belong to that call); a new recording replaces the folder. Format:
+
+  ```markdown
+  # Suggestions
+
+  ## [00:02:05] Q: How big is the cluster?
+
+  **Answers**
+  - Three brokers.
+
+  **Ask**
+  - Who owns it?
+
+  **Facts**
+  - Kafka 3.6 ([[Tech/kafka]])
+  ```
+
+  The time is when the trigger fired, relative to the recording start; the
+  heading names the trigger (`Q: <question>` or `manual`). Empty sections
+  are omitted, each item is kept on one line, and a linked fact carries an
+  Obsidian wikilink. Appends are safe against concurrent writers and never
+  affect the UI.
 
 ### UI
 
@@ -210,34 +281,48 @@ resizable.
   to the newest turn (SwiftUI on macOS 14 cannot reliably read the scroll
   position, so "unless the user has scrolled up" is not detected).
 - **Right:** three cards, Answers / Ask / Facts, with the last suggestion's
-  time and trigger, and a spinner while a call runs. Clicking a fact opens
-  `obsidian://open?vault=<name>&file=<path>`. Clicking an answer or question
-  copies it.
+  arrival time and trigger, a spinner and "Thinking…" while a call runs, a
+  failure line, and a **Suggest** button. The last suggestion stays shown
+  while a newer call runs or after one fails; a new recording clears it.
+  Clicking an answer, a question or an unlinked fact copies it. Clicking a
+  linked fact opens `obsidian://open?vault=<name>&file=<path>` (vault notes)
+  or the file in its default app (context notes outside the vault).
+- **Context… sheet:** vault picker (Obsidian's vaults), folder field
+  (vault-relative or absolute) with Choose…, prompt editor, recent contexts,
+  note count and size, and the cap warning.
+- The window opens at 900×450 by default.
 
 ### Configuration
 
-`vaultPath` defaults to null. The first-run picker lists the vaults in
-`~/Library/Application Support/obsidian/obsidian.json` (two on this machine)
-and stores the choice. The vault name used in `obsidian://` links is the
-folder name.
+`~/Library/Application Support/teleprompter/config.json`. Every key is
+optional:
 
-`~/Library/Application Support/teleprompter/config.json`. Missing keys fall
-back to defaults:
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `wlkBinary` | `~/.local/bin/wlk` | WhisperLiveKit executable |
+| `wlkModel` | `small.en` | Whisper model |
+| `wlkBackend` | `mlx-whisper` | WLK backend |
+| `wlkPort` | `8765` | WLK port (127.0.0.1) |
+| `recorderSupportDir` | `~/Library/Application Support/hearingaid` | hearingaid's sockets |
+| `vaultPath` | null | Obsidian vault; null → the vault open in Obsidian, else the most recently used one (from `~/Library/Application Support/obsidian/obsidian.json`) |
+| `claudeBinary` | `~/.local/bin/claude` | `claude` executable |
+| `rgBinary` | `/opt/homebrew/bin/rg` | ripgrep, absolute (an app launched from Finder has no Homebrew `PATH`) |
+| `suggestionModel` | `sonnet` | model for `claude -p` |
+| `contextCapBytes` | `60000` | context-folder text cap |
+| `transcriptWindowSeconds` | `300` | transcript sent with each call |
+| `hotkey` | `ctrl+opt+space` | modifiers (`ctrl`, `opt`/`alt`, `cmd`, `shift`) + a letter, digit, `space`, `return` or `tab` |
+| `recentContexts` | `[]` | `[{"folder", "prompt"}]`, written by the app |
 
-```json
-{
-  "vaultPath": null,
-  "wlkBinary": "~/.local/bin/wlk",
-  "wlkModel": "small.en",
-  "wlkPort": 8765,
-  "claudeBinary": "~/.local/bin/claude",
-  "suggestionModel": "sonnet",
-  "contextCapBytes": 60000,
-  "transcriptWindowSeconds": 300,
-  "hotkey": "ctrl+opt+space",
-  "recentContexts": []
-}
-```
+The vault name used in `obsidian://` links is the vault's folder name.
+Applying a context saves `vaultPath` and `recentContexts`.
+
+**Config safety.** Each key is decoded on its own: a missing or wrongly
+typed key falls back to its default without resetting the others, and one
+bad `recentContexts` entry is dropped, not the list. An empty file counts as
+missing. A file that is not a JSON object is reported in the window, the app
+runs on defaults, and the file is never overwritten. Saving re-reads the
+file first (so edits made while the app runs survive), keeps keys this
+version does not know, and writes atomically.
 
 ## Error handling
 
@@ -248,14 +333,20 @@ back to defaults:
 | WebSocket drops mid-call | Reconnect; audio during the gap is lost from the live view only |
 | WLK keeps closing sessions without transcribing | After 3 such drops in a row on a track, a banner points to the WLK log |
 | Slow consumer | Daemon drops oldest audio for that subscriber; capture never blocks |
-| `claude` fails / times out (30 s) | Cards show the error; next trigger retries |
-| Vault search timeout | Suggest without vault snippets |
+| `claude` missing / fails / times out (30 s) | Cards keep the last suggestion and show the error; next trigger retries |
+| Vault search timeout | Use the matches rg printed so far (possibly none) |
+| `rg` missing | Suggest without vault snippets |
+| Context folder unreadable, or the vault root | Message in the window; the folder is not remembered |
+| `config.json` unparsable | Message in the window; defaults used; the file is not overwritten |
+| Hotkey unparsable or taken | Message in the window; the Suggest button still works |
 
 ## Privacy
 
 Audio and transcription stay local. Suggestion calls send the transcript
-window, context-folder notes and vault snippets to Anthropic via `claude -p`,
-the same exposure hearingaid summaries already have.
+window, context-folder notes and vault snippets (at most 5, each a few lines)
+to Anthropic via `claude -p`, run with no tools, MCP servers or hooks: the
+same exposure hearingaid summaries already have. Audio and the vault as a
+whole are never sent.
 
 ## Testing
 
@@ -263,7 +354,11 @@ Unit (TeleprompterTests): audio frame decoder; WLK message parser
 (full-mode `lines` replace, partial buffer, `ready_to_stop`); timeline merge
 across tracks; question detector + debounce (injected clock); vault query
 term extraction and scoring (fixture vault); context loading with cap;
-prompt builder; suggestion JSON parsing (clean, fenced, garbage).
+prompt builder; suggestion JSON parsing (clean, fenced, garbage); suggester
+policy (collapse, pre-empt, cancel) with a gated fake runner; `claude`
+runner flags, timeout and cancellation with a fake binary; config per-key
+decoding and safe saving; Obsidian vault list; hotkey parsing;
+`suggestions.md` format and concurrent appends.
 
 Integration (manual script): stream a recorded wav into a fake `audio.sock`
 server → real `wlk` → check transcript lines appear; then one real
