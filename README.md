@@ -22,6 +22,7 @@ Verified end to end with real hearingaid in mic-only mode, and with the fake rec
 
 ```
 scripts/make-app.sh      # builds and ad hoc signs dist/Teleprompter.app
+scripts/make-icon.sh     # redraws Resources/AppIcon.icns (only after editing make-icon.swift)
 open dist/Teleprompter.app
 ```
 
