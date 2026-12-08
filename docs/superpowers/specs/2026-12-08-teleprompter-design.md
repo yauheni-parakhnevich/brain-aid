@@ -179,15 +179,22 @@ socket vanishes it reconnects every 2 s.
 
 ### UI
 
-A floating `NSPanel`-backed window: always on top, resizable, translucent.
+A single regular `NSWindow` (SwiftUI `Window` scene) made floating from its
+hosting view: level `.floating`, joins all Spaces and full-screen Spaces
+(`canJoinAllSpaces`, `fullScreenAuxiliary`), does not hide on deactivate;
+resizable.
 - **Header:** recording state, Start / Start mic-only / Stop (via
   `RecorderLink`), WLK status dot, context picker (folder + prompt).
   Recording state comes from `audio.sock` events, not from polling
   `control.sock`, which blocks while hearingaid post-processes. Stop is sent
   asynchronously: the UI switches to "processing" on the `stopped` event and
   never waits for the control reply.
-- **Left:** transcript. Committed lines labelled You/Others. Current partials
-  in grey italics. Auto-scrolls unless the user has scrolled up.
+- **Left:** transcript, as turns labelled You/Others: WLK lines (which can
+  run for minutes) are split into sentences and interleaved across tracks by
+  time (`Timeline.turns`). Text grows in place as WLK revises it; there is no
+  separate partial styling in stage 2. An explicit **Follow** toggle keeps the view scrolled
+  to the newest turn (SwiftUI on macOS 14 cannot reliably read the scroll
+  position, so "unless the user has scrolled up" is not detected).
 - **Right:** three cards, Answers / Ask / Facts, with the last suggestion's
   time and trigger, and a spinner while a call runs. Clicking a fact opens
   `obsidian://open?vault=<name>&file=<path>`. Clicking an answer or question
