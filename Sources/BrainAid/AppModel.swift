@@ -270,6 +270,22 @@ extension AppModel {
         }
     }
 
+    /// Removes a folder from Recent (and config.json). The context in use,
+    /// if it is that folder, stays until another is applied.
+    func forgetRecent(_ folder: String) {
+        var (fresh, error) = BrainAidConfig.loadReporting()
+        if let error {
+            settingsProblem = "config.json not saved: \(error.localizedDescription)"
+            return
+        }
+        fresh.forget(folder: folder)
+        if let error = fresh.save() {
+            settingsProblem = "can't save config.json: \(error.localizedDescription)"
+            return
+        }
+        recents = fresh.recentContexts
+    }
+
     /// Re-reads config.json so edits made while the app runs are kept, then
     /// saves the vault and the recent context. An unusable file is not touched.
     private func remember(vault: String?, _ ctx: RecentContext?) {

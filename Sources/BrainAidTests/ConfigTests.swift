@@ -40,6 +40,13 @@ func configTests() {
         expectEqual(r.recentContexts.first?.prompt, "p3")
         for i in 0..<10 { r.remember(RecentContext(folder: "F\(i)", prompt: "")) }
         expectEqual(r.recentContexts.count, 5, "keeps five")
+        var f = BrainAidConfig()
+        f.recentContexts = [RecentContext(folder: "A", prompt: "1"), RecentContext(folder: "B", prompt: ""),
+                            RecentContext(folder: "A", prompt: "2")]   // a hand-edited file may repeat one
+        f.forget(folder: "A")
+        expectEqual(f.recentContexts.map(\.folder), ["B"], "forget drops every entry for the folder")
+        f.forget(folder: "missing")
+        expectEqual(f.recentContexts.map(\.folder), ["B"], "forgetting an unknown folder changes nothing")
 
         // Round trip through JSON keeps every key.
         let rt = try JSONDecoder().decode(BrainAidConfig.self, from: JSONEncoder().encode(r))

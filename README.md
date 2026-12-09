@@ -59,7 +59,7 @@ Click **Context…**:
 - **Folder**: the notes for this conversation, sent in full when they add up to at most `contextCapBytes`. A larger folder is searched for each question instead: the call lists every note and adds the up to 10 best matches, sent whole while they fit in `contextCapBytes`, the rest as excerpts. It can be anywhere on disk. Inside the vault, it holds `.md` notes, is stored vault-relative and is left out of vault search, since it is sent or searched on its own. Outside the vault, `.md`, `.markdown` and `.txt` files are read, and build and dependency folders (`node_modules`, `build`, `dist`, …) are skipped. The vault root itself is refused: the vault is searched anyway.
 - **Prompt**: what you want from the conversation. A `_prompt.md` at the folder's root fills an empty prompt.
 
-**Apply** loads the folder and remembers it under **Recent** (up to five). The most recent context is loaded again at launch.
+**Apply** loads the folder and remembers it under **Recent** (up to five). The most recent context is loaded again at launch. The **×** next to a recent folder removes it from the list (the context in use stays until you apply another). **Clear** empties the folder and prompt: Apply then leaves no context folder, so suggestions use only the vault.
 
 ### When suggestions run
 

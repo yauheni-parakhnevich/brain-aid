@@ -126,6 +126,11 @@ public struct BrainAidConfig: Codable, Equatable, Sendable {
     /// The config file, or the defaults when it is missing or unusable.
     public static func load() -> BrainAidConfig { loadReporting().0 }
 
+    /// Drops `folder` from the recent contexts.
+    public mutating func forget(folder: String) {
+        recentContexts.removeAll { $0.folder == folder }
+    }
+
     /// Most recent first; one entry per folder; at most five.
     public mutating func remember(_ ctx: RecentContext) {
         recentContexts.removeAll { $0.folder == ctx.folder }

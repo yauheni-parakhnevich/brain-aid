@@ -21,6 +21,9 @@ struct ContextSheet: View {
             HStack {
                 TextField("Folder (vault-relative, or an absolute path)", text: $folder)
                 Button("Choose…") { chooseFolder() }
+                Button("Clear") { folder = ""; prompt = ""; note = nil }
+                    .disabled(folder.isEmpty && prompt.isEmpty)
+                    .help("No context folder: Apply to use only the vault")
             }
             if let note { Text(note).font(.caption).foregroundStyle(.orange) }
             Text("Prompt — what you want from this conversation").font(.caption)
@@ -29,7 +32,14 @@ struct ContextSheet: View {
                 Text("Recent").font(.caption)
                 // By position: a hand-edited config.json may repeat a folder.
                 ForEach(Array(model.recents.enumerated()), id: \.offset) { _, r in
-                    Button(r.folder) { folder = r.folder; prompt = r.prompt; note = nil }.buttonStyle(.link)
+                    HStack(spacing: 6) {
+                        Button(r.folder) { folder = r.folder; prompt = r.prompt; note = nil }.buttonStyle(.link)
+                        Button { model.forgetRecent(r.folder) } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Remove from Recent")
+                    }
                 }
             }
             if model.context.searched {
