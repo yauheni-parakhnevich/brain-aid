@@ -18,6 +18,9 @@ final class AppModel: ObservableObject {
     /// outside the vault. "" means no context folder.
     @Published var contextFolder = ""
     @Published var contextPrompt = ""
+    /// Sources suggestions draw on: the context folder, vault search.
+    @Published var useFolder = true
+    @Published var useVault = true
     @Published var context: ContextBundle = .empty
     @Published var loadingContext = false
     @Published private(set) var recents: [RecentContext]
@@ -203,7 +206,8 @@ extension AppModel {
 
         vaultPath = config.vaultPath ?? ObsidianVaults.load().first?.path
         if let recent = config.recentContexts.first {
-            applyContext(vault: vaultPath, folder: recent.folder, prompt: recent.prompt, remember: false)
+            applyContext(vault: vaultPath, folder: recent.folder, prompt: recent.prompt,
+                         useFolder: recent.useFolder, useVault: recent.useVault, remember: false)
         }
 
         if let spec = Hotkey.parse(config.hotkey) {
@@ -226,10 +230,13 @@ extension AppModel {
     /// Loads the context folder (off the main thread: a folder outside the
     /// vault can be large) and, on success, remembers it in config.json.
     /// `folder` "" means no context folder.
-    func applyContext(vault: String?, folder: String, prompt: String, remember: Bool = true) {
+    func applyContext(vault: String?, folder: String, prompt: String, useFolder: Bool = true, useVault: Bool = true,
+                      remember: Bool = true) {
         vaultPath = vault
         contextFolder = folder
         contextPrompt = prompt
+        self.useFolder = useFolder
+        self.useVault = useVault
         contextGeneration += 1
         let generation = contextGeneration
         guard !folder.isEmpty else {
@@ -262,7 +269,8 @@ extension AppModel {
                 self.contextFolder = bundle.folder
                 if self.contextPrompt.isEmpty, let p = bundle.promptFromFolder { self.contextPrompt = p }
                 self.settingsProblem = nil
-                if remember { self.remember(vault: vault, RecentContext(folder: bundle.folder, prompt: self.contextPrompt)) }
+                if remember { self.remember(vault: vault, RecentContext(folder: bundle.folder, prompt: self.contextPrompt,
+                                                                             useFolder: useFolder, useVault: useVault)) }
             case .failure(let error):
                 self.context = .empty
                 self.settingsProblem = "can't read context folder \(folder): \(error.localizedDescription)"
@@ -337,8 +345,11 @@ extension AppModel {
     }
 
     private func snapshot() -> Snapshot {
-        Snapshot(utterances: utterances, recent: turns.suffix(3).map(\.text), context: context, prompt: contextPrompt,
-                 vault: vaultPath.map(BrainAidConfig.expand), config: config)
+        // A source switched off is left out entirely: no folder means its
+        // notes are neither sent nor excluded from vault search.
+        Snapshot(utterances: utterances, recent: turns.suffix(3).map(\.text),
+                 context: useFolder ? context : .empty, prompt: contextPrompt,
+                 vault: useVault ? vaultPath.map(BrainAidConfig.expand) : nil, config: config)
     }
 
     /// Runs on the generic executor: vault search blocks its thread.
@@ -373,9 +384,14 @@ extension AppModel {
     private func journal(_ run: SuggestionRun) {
         let ctx = SuggestionJournal.Context(contextFolder: contextFolder, contextPrompt: contextPrompt,
                                             model: config.suggestionModel, recordingFolder: recordingFolder,
-                                            recordingStartedAt: recordingStartedAt)
+                                            recordingStartedAt: recordingStartedAt, sources: sources)
         let line = SuggestionJournal.line(run, ctx)
         Task.detached { SuggestionJournal.append(line, dir: SuggestionJournal.defaultDir, date: run.firedAt) }
+    }
+
+    /// Sources in use, as the journal names them.
+    var sources: [String] {
+        (useFolder && !contextFolder.isEmpty ? ["folder"] : []) + (useVault && vaultPath != nil ? ["vault"] : [])
     }
 
     func showJournal() {

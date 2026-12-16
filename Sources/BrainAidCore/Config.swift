@@ -1,12 +1,30 @@
 import Foundation
 
-/// A context the user picked before: a folder and its prompt.
+/// A context the user picked before: a folder, its prompt, and which
+/// sources suggestions draw on.
 public struct RecentContext: Codable, Equatable, Sendable {
     /// Vault-relative ("" for the vault root) when inside the vault, else an
     /// absolute path. See `ContextStore.folderURL` / `storedFolder`.
     public var folder: String
     public var prompt: String
-    public init(folder: String, prompt: String) { self.folder = folder; self.prompt = prompt }
+    /// Send or search the context folder.
+    public var useFolder: Bool
+    /// Search the vault for related notes.
+    public var useVault: Bool
+    public init(folder: String, prompt: String, useFolder: Bool = true, useVault: Bool = true) {
+        self.folder = folder; self.prompt = prompt; self.useFolder = useFolder; self.useVault = useVault
+    }
+
+    private enum CodingKeys: String, CodingKey { case folder, prompt, useFolder, useVault }
+
+    /// Entries written before the source switches existed use both.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        folder = try c.decode(String.self, forKey: .folder)
+        prompt = try c.decode(String.self, forKey: .prompt)
+        useFolder = try c.decodeIfPresent(Bool.self, forKey: .useFolder) ?? true
+        useVault = try c.decodeIfPresent(Bool.self, forKey: .useVault) ?? true
+    }
 }
 
 /// `~/Library/Application Support/brain-aid/config.json`. Every key is

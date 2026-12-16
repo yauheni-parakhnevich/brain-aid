@@ -43,7 +43,8 @@ func suggestionJournalTests() async {
             suggestion: Suggestion(answers: ["$400K"], questions: [], facts: [Fact(text: "CFO approved", note: "a.md")]),
             error: nil)
         let ctx = SuggestionJournal.Context(contextFolder: "A", contextPrompt: "Coach Q&A", model: "sonnet",
-                                            recordingFolder: "/rec/1", recordingStartedAt: Date(timeIntervalSince1970: 940))
+                                            recordingFolder: "/rec/1", recordingStartedAt: Date(timeIntervalSince1970: 940),
+                                            sources: ["folder"])
         let line = SuggestionJournal.line(run, ctx)
         expect(!line.dropLast().contains("\n") && line.hasSuffix("\n"), "one JSON line")
         let e = try! JSONDecoder.journal.decode(SuggestionJournal.Entry.self, from: Data(line.utf8))
@@ -57,6 +58,7 @@ func suggestionJournalTests() async {
         expectEqual(e.answers, ["$400K"])
         expectEqual(e.facts.first?.note, "a.md")
         expectEqual(e.contextFolder, "A")
+        expectEqual(e.sources, ["folder"])
         expectEqual(e.output, #"{"answers":["$400K"]}"#)
         expect(e.error == nil, "no error")
 

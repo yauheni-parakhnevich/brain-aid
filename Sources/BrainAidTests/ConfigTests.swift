@@ -40,6 +40,14 @@ func configTests() {
         expectEqual(r.recentContexts.first?.prompt, "p3")
         for i in 0..<10 { r.remember(RecentContext(folder: "F\(i)", prompt: "")) }
         expectEqual(r.recentContexts.count, 5, "keeps five")
+        // Sources default to both on; old entries without the keys still decode.
+        let old = try JSONDecoder().decode(RecentContext.self, from: Data(#"{"folder":"A","prompt":"p"}"#.utf8))
+        expect(old.useFolder && old.useVault, "missing source keys mean on")
+        let folderOnly = RecentContext(folder: "A", prompt: "p", useFolder: true, useVault: false)
+        expectEqual(try JSONDecoder().decode(RecentContext.self, from: JSONEncoder().encode(folderOnly)), folderOnly)
+        let partialKeys = try JSONDecoder().decode(RecentContext.self, from: Data(#"{"folder":"A","prompt":"p","useVault":false}"#.utf8))
+        expect(partialKeys.useFolder && !partialKeys.useVault, "each source key on its own")
+
         var f = BrainAidConfig()
         f.recentContexts = [RecentContext(folder: "A", prompt: "1"), RecentContext(folder: "B", prompt: ""),
                             RecentContext(folder: "A", prompt: "2")]   // a hand-edited file may repeat one

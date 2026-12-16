@@ -306,7 +306,10 @@ resizable.
   linked fact opens `obsidian://open?vault=<name>&file=<path>` (vault notes)
   or the file in its default app (context notes outside the vault).
 - **Context… sheet:** vault picker (Obsidian's vaults), folder field
-  (vault-relative or absolute) with Choose…, prompt editor, recent contexts (each with × to remove it), Clear (no context folder),
+  (vault-relative or absolute) with Choose…, prompt editor, source switches (Context folder, Vault search; saved per recent context
+  as `useFolder` / `useVault`, default on; a source switched off is left out
+  of the request, and the journal records `sources`), recent contexts (each
+  with × to remove it), Clear (no context folder),
   note count and size, and the cap warning.
 - The window opens at 900×450 by default.
 

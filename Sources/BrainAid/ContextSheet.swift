@@ -8,6 +8,8 @@ struct ContextSheet: View {
     @State private var vault = ""                 // "" = no vault
     @State private var folder = ""
     @State private var prompt = ""
+    @State private var useFolder = true
+    @State private var useVault = true
     @State private var note: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -26,6 +28,12 @@ struct ContextSheet: View {
                     .help("No context folder: Apply to use only the vault")
             }
             if let note { Text(note).font(.caption).foregroundStyle(.orange) }
+            HStack(spacing: 16) {
+                Text("Use:").font(.caption)
+                Toggle("Context folder", isOn: $useFolder).toggleStyle(.checkbox).disabled(folder.isEmpty)
+                Toggle("Vault search", isOn: $useVault).toggleStyle(.checkbox).disabled(vault.isEmpty)
+            }
+            .help("Which notes suggestions draw on during the call")
             Text("Prompt — what you want from this conversation").font(.caption)
             TextEditor(text: $prompt).font(.body).frame(minHeight: 80, idealHeight: 120, maxHeight: 200).border(.separator)
             if !model.recents.isEmpty {
@@ -33,7 +41,10 @@ struct ContextSheet: View {
                 // By position: a hand-edited config.json may repeat a folder.
                 ForEach(Array(model.recents.enumerated()), id: \.offset) { _, r in
                     HStack(spacing: 6) {
-                        Button(r.folder) { folder = r.folder; prompt = r.prompt; note = nil }.buttonStyle(.link)
+                        Button(r.folder) {
+                            folder = r.folder; prompt = r.prompt; useFolder = r.useFolder; useVault = r.useVault; note = nil
+                        }
+                        .buttonStyle(.link)
                         Button { model.forgetRecent(r.folder) } label: {
                             Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary)
                         }
@@ -56,7 +67,8 @@ struct ContextSheet: View {
                 Button("Cancel") { dismiss() }
                 Button("Apply") {
                     model.applyContext(vault: vault.isEmpty ? nil : vault,
-                                       folder: folder.trimmingCharacters(in: .whitespacesAndNewlines), prompt: prompt)
+                                       folder: folder.trimmingCharacters(in: .whitespacesAndNewlines), prompt: prompt,
+                                       useFolder: useFolder, useVault: useVault)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -77,6 +89,8 @@ struct ContextSheet: View {
             }
             folder = model.contextFolder
             prompt = model.contextPrompt
+            useFolder = model.useFolder
+            useVault = model.useVault
         }
     }
 

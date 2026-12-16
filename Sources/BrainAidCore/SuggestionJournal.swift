@@ -12,10 +12,12 @@ public enum SuggestionJournal {
         public var model: String
         public var recordingFolder: String?
         public var recordingStartedAt: Date?
+        /// Sources in use: "folder", "vault".
+        public var sources: [String]
         public init(contextFolder: String, contextPrompt: String, model: String,
-                    recordingFolder: String?, recordingStartedAt: Date?) {
+                    recordingFolder: String?, recordingStartedAt: Date?, sources: [String] = ["folder", "vault"]) {
             self.contextFolder = contextFolder; self.contextPrompt = contextPrompt; self.model = model
-            self.recordingFolder = recordingFolder; self.recordingStartedAt = recordingStartedAt
+            self.recordingFolder = recordingFolder; self.recordingStartedAt = recordingStartedAt; self.sources = sources
         }
     }
 
@@ -35,6 +37,8 @@ public enum SuggestionJournal {
         public var question: String?
         public var contextFolder: String
         public var contextPrompt: String
+        /// Sources in use: "folder" (the context folder), "vault" (vault search).
+        public var sources: [String]
         public var model: String
         /// From the trigger firing to the call starting (queued behind another).
         public var waitSeconds: Double
@@ -60,7 +64,8 @@ public enum SuggestionJournal {
         return Entry(time: run.firedAt,
                      elapsed: ctx.recordingStartedAt.map { round(run.firedAt.timeIntervalSince($0)) },
                      recordingFolder: ctx.recordingFolder, trigger: kind, question: question,
-                     contextFolder: ctx.contextFolder, contextPrompt: ctx.contextPrompt, model: ctx.model,
+                     contextFolder: ctx.contextFolder, contextPrompt: ctx.contextPrompt, sources: ctx.sources,
+                     model: ctx.model,
                      waitSeconds: round(run.startedAt.timeIntervalSince(run.firedAt)),
                      callSeconds: round(run.finishedAt.timeIntervalSince(run.startedAt)),
                      transcript: run.request.transcript, notesShown: run.request.allowedNotes.sorted(),
