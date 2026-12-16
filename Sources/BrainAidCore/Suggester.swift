@@ -9,18 +9,42 @@ public enum SuggestionState: Equatable, Sendable {
     case failed(String)
 }
 
+/// One finished call, for the journal: what was asked, what came back.
+public struct SuggestionRun: Sendable {
+    public var trigger: SuggestionTrigger
+    public var firedAt: Date
+    public var startedAt: Date
+    public var finishedAt: Date
+    public var request: SuggestionRequest
+    /// The model's raw output; nil when the call failed.
+    public var output: String?
+    /// What was shown (after `oneKind`); nil when the call failed.
+    public var suggestion: Suggestion?
+    public var error: String?
+    public init(trigger: SuggestionTrigger, firedAt: Date, startedAt: Date, finishedAt: Date, request: SuggestionRequest,
+                output: String?, suggestion: Suggestion?, error: String?) {
+        self.trigger = trigger; self.firedAt = firedAt; self.startedAt = startedAt; self.finishedAt = finishedAt
+        self.request = request; self.output = output; self.suggestion = suggestion; self.error = error
+    }
+}
+
 public actor Suggester {
     public typealias Build = @Sendable () async -> SuggestionRequest
 
     private let runner: SuggestionRunner
     private let onState: @Sendable (SuggestionState) -> Void
+    private let onRun: (@Sendable (SuggestionRun) -> Void)?
     private var task: Task<Void, Never>?
     private var pending: (SuggestionTrigger, Date, Build)?
     private var generation = 0
 
-    public init(runner: SuggestionRunner, onState: @escaping @Sendable (SuggestionState) -> Void) {
+    /// `onRun` gets every call that finished or failed and was not
+    /// superseded (a cancelled call is not reported).
+    public init(runner: SuggestionRunner, onState: @escaping @Sendable (SuggestionState) -> Void,
+                onRun: (@Sendable (SuggestionRun) -> Void)? = nil) {
         self.runner = runner
         self.onState = onState
+        self.onRun = onRun
     }
 
     /// `firedAt` is when the trigger fired; it comes back in `.ready`.
@@ -51,26 +75,35 @@ public actor Suggester {
         onState(.running(trigger))
         let runner = self.runner
         task = Task {
+            let startedAt = Date()
             let request = await build()
             let state: SuggestionState?
+            var run: SuggestionRun?
             do {
                 let out = try await runner.run(request)
-                state = .ready(SuggestionParser.parse(out, allowedNotes: request.allowedNotes).oneKind(for: trigger),
-                               trigger, Date(), firedAt: firedAt)
+                let suggestion = SuggestionParser.parse(out, allowedNotes: request.allowedNotes).oneKind(for: trigger)
+                let now = Date()
+                state = .ready(suggestion, trigger, now, firedAt: firedAt)
+                run = SuggestionRun(trigger: trigger, firedAt: firedAt, startedAt: startedAt, finishedAt: now,
+                                    request: request, output: out, suggestion: suggestion, error: nil)
             } catch SuggesterError.cancelled {
                 state = nil
             } catch is CancellationError {
                 state = nil
             } catch {
-                state = .failed(String(describing: error))
+                let why = String(describing: error)
+                state = .failed(why)
+                run = SuggestionRun(trigger: trigger, firedAt: firedAt, startedAt: startedAt, finishedAt: Date(),
+                                    request: request, output: nil, suggestion: nil, error: why)
             }
-            self.finished(gen, state)
+            self.finished(gen, state, run)
         }
     }
 
-    private func finished(_ gen: Int, _ state: SuggestionState?) {
+    private func finished(_ gen: Int, _ state: SuggestionState?, _ run: SuggestionRun?) {
         guard gen == generation else { return }      // superseded by a manual request or cancel()
         task = nil
+        if let run { onRun?(run) }
         if let state { onState(state) }
         if let (t, f, b) = pending {
             pending = nil

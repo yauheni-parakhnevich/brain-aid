@@ -40,7 +40,12 @@ struct SuggestionCards: View {
     private var header: String {
         if let t = model.panel.running { return "Thinking… (\(t.label))" }
         if model.panel.failure != nil { return "Suggestion failed" }
-        return model.contextFolder.isEmpty ? "No context — click Context…" : "Context: \(model.contextFolder)"
+        let sources = model.sources
+        if sources.isEmpty { return "No notes in use — click Context…" }
+        var parts: [String] = []
+        if sources.contains("folder") { parts.append(model.contextFolder) }
+        if sources.contains("vault") { parts.append("vault") }
+        return "Context: " + parts.joined(separator: " + ")
     }
 
     private func card(_ entry: SuggestionPanel.Shown) -> some View {

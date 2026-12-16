@@ -259,6 +259,14 @@ socket vanishes it reconnects every 2 s.
   are omitted, each item is kept on one line, and a linked fact carries an
   Obsidian wikilink. Appends are safe against concurrent writers and never
   affect the UI.
+- **Journal:** `SuggestionJournal` appends every call that finished or
+  failed (a cancelled one is skipped) to
+  `~/Library/Application Support/brain-aid/journal/YYYY-MM-DD.jsonl`, one
+  JSON object per line, with or without a recording: trigger and question,
+  context folder, prompt, model, wait and call seconds, the transcript the
+  model saw, the notes shown, what was shown and the raw output, or the
+  error. `Suggester`'s `onRun` reports each call. File → Show Suggestion
+  Journal opens the folder.
 
 ### UI
 
@@ -298,7 +306,10 @@ resizable.
   linked fact opens `obsidian://open?vault=<name>&file=<path>` (vault notes)
   or the file in its default app (context notes outside the vault).
 - **Context… sheet:** vault picker (Obsidian's vaults), folder field
-  (vault-relative or absolute) with Choose…, prompt editor, recent contexts,
+  (vault-relative or absolute) with Choose…, prompt editor, source switches (Context folder, Vault search; saved per recent context
+  as `useFolder` / `useVault`, default on; a source switched off is left out
+  of the request, and the journal records `sources`), recent contexts (each
+  with × to remove it), Clear (no context folder),
   note count and size, and the cap warning.
 - The window opens at 900×450 by default.
 

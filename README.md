@@ -57,9 +57,10 @@ Click **Context…**:
 
 - **Vault**: one of the vaults Obsidian knows. By default, the one open in Obsidian, else the most recently used one; `vaultPath` in the config overrides that.
 - **Folder**: the notes for this conversation, sent in full when they add up to at most `contextCapBytes`. A larger folder is searched for each question instead: the call lists every note and adds the up to 10 best matches, sent whole while they fit in `contextCapBytes`, the rest as excerpts. It can be anywhere on disk. Inside the vault, it holds `.md` notes, is stored vault-relative and is left out of vault search, since it is sent or searched on its own. Outside the vault, `.md`, `.markdown` and `.txt` files are read, and build and dependency folders (`node_modules`, `build`, `dist`, …) are skipped. The vault root itself is refused: the vault is searched anyway.
+- **Use**: which sources suggestions draw on during the call. **Context folder** sends or searches the folder; **Vault search** adds related notes from the vault. Untick Vault search to answer only from the folder (for example a Q&A on one scenario's materials). With the folder unticked, its notes are not sent, and if it is inside the vault, vault search no longer skips it. With both off, suggestions use only the prompt and the transcript. The switches are saved with each recent context, and the header of the suggestion feed shows what is in use ("Context: A + vault").
 - **Prompt**: what you want from the conversation. A `_prompt.md` at the folder's root fills an empty prompt.
 
-**Apply** loads the folder and remembers it under **Recent** (up to five). The most recent context is loaded again at launch.
+**Apply** loads the folder and remembers it under **Recent** (up to five). The most recent context is loaded again at launch. The **×** next to a recent folder removes it from the list (the context in use stays until you apply another). **Clear** empties the folder and prompt: Apply then leaves no context folder, so suggestions use only the vault.
 
 ### When suggestions run
 
@@ -71,6 +72,21 @@ One call runs at a time. Questions asked meanwhile collapse into one follow-up c
 ### suggestions.md
 
 Every suggestion is appended to `suggestions.md` in the recording's folder, next to hearingaid's files, under a heading with the time since the recording started and the trigger (`Q: <question>` or `manual`). Linked facts carry an Obsidian `[[wikilink]]`. Suggestions that arrive after Stop still go to that recording.
+
+
+### Suggestion journal
+
+Every suggestion call is also appended to `~/Library/Application Support/brain-aid/journal/YYYY-MM-DD.jsonl`, one JSON object per line, whether or not a recording is running. **File → Show Suggestion Journal** opens the folder. A call cancelled by a newer Suggest is not logged; a failed one is, with its `error`. Each line holds:
+
+- `time` (when the trigger fired), `elapsed` (seconds since the current or last recording started) and `recordingFolder`;
+- `trigger` (`question` or `manual`) and `question`;
+- `contextFolder`, `contextPrompt` and `model`;
+- `waitSeconds` (queued behind another call) and `callSeconds` (search plus `claude`);
+- `transcript`: the conversation the model saw;
+- `notesShown`: notes whose text the model saw;
+- `answers`, `questions` and `facts` as shown, and `output`, the model's raw reply.
+
+For example, `jq -r 'select(.trigger=="question") | [.elapsed, .question, .answers[0]] | @tsv' journal/2026-12-08.jsonl`.
 
 ## Configuration
 

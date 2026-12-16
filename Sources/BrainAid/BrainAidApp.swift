@@ -48,5 +48,10 @@ struct BrainAidApp: App {
                 }
         }
         .defaultSize(width: 900, height: 450)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("Show Suggestion Journal") { model.showJournal() }
+            }
+        }
     }
 }
